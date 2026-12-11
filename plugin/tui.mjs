@@ -1,0 +1,111 @@
+import { Plugin } from '@opencode/plugin/tui'
+import { TreeRpc } from './rpc.mjs'
+
+// Render untrusted tree data as plain text, including escaping terminal controls.
+const safe = value => String(value ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const line = value => safe(value).replace(/\n/g, '\\u000a')
+function projection(project) {
+  const lines = [`Revision ${line(project.revision)}`]
+  const nodes = [...(project.nodes ?? []), ...(project.provisionalNodes ?? [])]
+  const visit = (parent, depth, seen) => {
+    for (const node of nodes.filter(item => item.parentId === parent)) {
+      if (seen.has(node.id)) continue
+      seen.add(node.id)
+      lines.push(`${'  '.repeat(depth)}${line(node.title)} [${line(node.status)}] (${line(node.id)})${node.provisional ? ` · vorläufig, Vorschlag ${line(node.proposalId)}` : ''}${node.missingType ? ` · Typ fehlt: ${line(node.typeId)}` : ''}`)
+      visit(node.id, depth + 1, seen)
+    }
+  }
+  visit(null, 0, new Set())
+  for (const p of project.proposals ?? []) lines.push(`Vorschlag ${line(p.id)} [${line(p.status)}]${p.provisional ? ' · vorläufiger Anker' : ''}${p.anchorUnavailable ? ' · Anker fehlt' : ''}${p.missingTypeIds?.length ? ` · Typ fehlt: ${line(p.missingTypeIds.join(', '))}` : ''}${p.conflicts?.length ? ` · Konflikte: ${line(JSON.stringify(p.conflicts))}` : ''}`)
+  for (const s of project.sessions ?? []) if (s.missingPreset) lines.push(`Arbeitssession ${line(s.sessionId)} · Preset fehlt: ${line(s.presetId)}`)
+  for (const issue of project.issues ?? []) lines.push(`Definition: ${line(JSON.stringify(issue))}`)
+  return lines.join('\n')
+}
+
+export default Plugin.define({
+  id: 'session-tree.tui',
+  setup(context) {
+    const dialog = context.ui.dialog
+    const invoke = async (action, data = {}) => JSON.parse((await context.client.rpc(TreeRpc).invoke({ action, data: JSON.stringify(data) })).data)
+    const prompt = async (title, description = '') => dialog.prompt({ title, description })
+    const session = () => {
+      const route = context.ui.router.current()
+      if (route.type !== 'session') throw new Error('Bitte zuerst eine OpenCode-Session öffnen.')
+      return route.sessionID
+    }
+    const show = (title, data) => dialog.alert({ title, message: safe(JSON.stringify(data, null, 2)) })
+    async function run() {
+      try {
+        const action = await dialog.select({ title: 'Session-Baum', options: [
+          ['project', 'Baum anzeigen (schreibgeschützt)'], ['root', 'Wurzel anlegen'], ['bind', 'Aktuelle Session an Knoten binden'],
+          ['sessions', 'Arbeitssessions eines Knotens anzeigen'], ['preset', 'Preset für aktuelle Session wählen'],
+          ['review', 'Vorschlag prüfen und ggf. annehmen'], ['reject', 'Vorschlag ablehnen'], ['revise', 'Vorschlag ändern'],
+          ['consolidate', 'Vorschläge verdichten'], ['edit', 'Inhalt ausdrücklich speichern'], ['undo', 'Annahme zurücknehmen'], ['export', 'Markdown einmalig ausgeben'],
+        ].map(([value, title]) => ({ value, title })) })
+        if (!action) return
+        if (action === 'project') return await dialog.alert({ title: 'Baum · schreibgeschützt', message: projection(await invoke('project')) })
+        if (action === 'root') {
+          const title = await prompt('Wurzeltitel'); if (title === undefined) return
+          const body = await prompt('Wurzelbeschreibung'); if (body === undefined) return
+          return await show('Wurzel', await invoke('root', { title, body }))
+        }
+        if (action === 'bind') {
+          const sessionId = session(), nodeId = await prompt('Knoten-ID'); if (nodeId === undefined) return
+          const presetId = await prompt('Preset-ID', 'Leer für builtin.general'); if (presetId === undefined) return
+          return await show('Session gebunden', await invoke('bind', { sessionId, nodeId, presetId: presetId || 'builtin.general' }))
+        }
+        if (action === 'sessions') {
+          const nodeId = await prompt('Knoten-ID'); if (nodeId === undefined) return
+          return await show('Arbeitssessions', await invoke('sessions', { nodeId }))
+        }
+        if (action === 'preset') {
+          const sessionId = session(), presetId = await prompt('Preset-ID'); if (presetId === undefined) return
+          return await show('Preset gewählt', await invoke('preset', { sessionId, presetId }))
+        }
+        if (action === 'review') {
+          const proposalId = await prompt('Vorschlag-ID'); if (proposalId === undefined) return
+          let preview = await invoke('preview', { proposalId })
+          while (preview) {
+            if (!await dialog.confirm({ title: 'Vorschau · ausdrücklich annehmen?', message: safe(JSON.stringify(preview, null, 2)), label: { confirm: 'Annehmen', cancel: 'Abbrechen' } })) return
+            const result = await invoke('accept', { previewId: preview.id })
+            if (result?.status !== 'conflict') return await show('Ergebnis', result)
+            await show('Konflikt · keine Änderung angenommen', { conflicts: result.conflicts, blocked: result.blocked })
+            preview = result.nextPreview
+          }
+          return
+        }
+        if (action === 'export') {
+          const sessionId = session(), ids = await prompt('Knoten-IDs', 'IDs durch Kommas trennen'); if (ids === undefined) return
+          const preview = await invoke('exportPreview', { sessionId, nodeIds: ids.split(',').map(s => s.trim()).filter(Boolean) })
+          if (!await dialog.confirm({ title: 'Ausgabevorschau · einmalig ausgeben?', message: `Ziel: aktuelle Session ${safe(sessionId)}\n${safe(preview.markdown)}`, label: { confirm: 'Ausgeben', cancel: 'Abbrechen' } })) return
+          const result = await invoke('export', { sessionId, previewId: preview.id })
+          return await dialog.alert({ title: 'Markdown · einmalige Ausgabe in dieser Session', message: result ? safe(result.markdown) : 'Diese Vorschau wurde bereits ausgegeben.' })
+        }
+        if (action === 'reject') {
+          const proposalId = await prompt('Vorschlag-ID'); if (proposalId === undefined) return
+          if (!await dialog.confirm({ title: 'Vorschlag ablehnen?', message: safe(proposalId) })) return
+          return await show('Ergebnis', await invoke('reject', { proposalId }))
+        }
+        if (action === 'undo') {
+          const acceptanceId = await prompt('Annahme-ID'); if (acceptanceId === undefined) return
+          if (!await dialog.confirm({ title: 'Annahme zurücknehmen?', message: safe(acceptanceId) })) return
+          return await show('Ergebnis', await invoke('undo', { acceptanceId }))
+        }
+        if (action === 'edit') {
+          const nodeId = await prompt('Knoten-ID'); if (nodeId === undefined) return
+          const raw = await prompt('Inhalt als JSON', '{"title":"...","body":"...","typeId":"builtin.result"}'); if (raw === undefined) return
+          if (!await dialog.confirm({ title: 'Inhalt speichern?', message: safe(raw) })) return
+          return await show('Ergebnis', await invoke('edit', { nodeId, fields: JSON.parse(raw) }))
+        }
+        if (action === 'revise' || action === 'consolidate') {
+          const ids = await prompt(action === 'revise' ? 'Vorschlag-ID' : 'Vorschlag-IDs (Komma)'); if (ids === undefined) return
+          const raw = await prompt('Operationen als JSON-Array'); if (raw === undefined) return
+          if (!await dialog.confirm({ title: 'Vorschlag ausdrücklich ändern?', message: safe(raw) })) return
+          const input = action === 'revise' ? { proposalId: ids, operations: JSON.parse(raw) } : { proposalIds: ids.split(',').map(s => s.trim()).filter(Boolean), operations: JSON.parse(raw) }
+          return await show('Ergebnis', await invoke(action, input))
+        }
+      } catch (error) { await dialog.alert({ title: 'Session-Baum · Fehler', message: safe(error?.message ?? error) }) }
+    }
+    context.keymap.layer(() => ({ mode: 'global', commands: [{ id: 'session-tree.menu', title: 'Session-Baum', palette: true, slash: { name: 'sessionbaum' }, run }] }))
+  },
+})
