@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "skills": ["https://ai-toolbox.noser.com/skills/"],
+  "agents": {
+    "ariadne": {
+      "model": "swissmon/gpt-6.2-sol#medium"
+    },
+    "athene": {
+      "model": "swissmon/gpt-6.1-terra#medium"
+    },
+    "daidalos": {
+      "model": "swissmon/gpt-6.1-terra#medium"
+    },
+    "hermes": {
+      "model": "swissmon/gpt-6.1-terra#low"
+    },
+    "metis": {
+      "model": "swissmon/gpt-6.2-sol#high"
+    },
+    "sphinx": {
+      "model": "swissmon/gpt-6.2-sol#medium"
+    },
+    "themis": {
+      "model": "swissmon/gpt-6.2-sol#xhigh"
+    },
+  }
+}
