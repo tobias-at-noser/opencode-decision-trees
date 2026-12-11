@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Plugin } from '@opencode/plugin'
 import { openWorkspace } from '../core/workspace.ts'
-import { TreeRpc } from './rpc.ts'
+import { PilotRpc, TreeRpc } from './rpc.ts'
 import type { TreeAction, TreeResult } from './rpc.ts'
 
 const readTool = 'session_tree_read'
@@ -140,6 +140,19 @@ export default Plugin.define({
       const result = handler(input)
       return { data: JSON.stringify((result instanceof Promise ? await result : result) ?? null) }
     } })
+    const pilot = await ctx.rpc.register(PilotRpc, {
+      challenge: async input => {
+        const { nonce } = input as { nonce: string }
+        if (typeof nonce !== 'string' || nonce.length !== 64 || /[^0-9a-f]/.test(nonce)) throw new Error('Ungültiger Prüfwert.')
+        await pilot.events.emit('confirmed', { nonce })
+        return {}
+      },
+      projection: async () => {
+        const { revision, nodes, provisionalNodes } = workspace.project()
+        const select = (node: typeof nodes[number], provisional: boolean) => ({ id: node.id, parentId: node.parentId, title: node.title, status: node.status, provisional })
+        return { revision, nodes: [...nodes.map(node => select(node, false)), ...provisionalNodes.map(node => select(node, true))] }
+      },
+    })
     return () => workspace.close()
   },
 })

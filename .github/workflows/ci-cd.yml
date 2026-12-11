@@ -38,6 +38,7 @@ jobs:
           node-version: '24'
       - name: Install pinned test runtimes
         run: npm install --global bun@1.4.5 @opencode/cli@2.5.1
+      - run: npm ci
       - run: mkdir -p "$SESSION_TREE_TEST_PARENT"
       - run: npm run test:bun
       - run: npm run test:host:api
