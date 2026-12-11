@@ -40,7 +40,8 @@ export const TreeRpc = Rpc.define({
   events: {},
 })
 
-const nonce = { type: 'string', pattern: '^[0-9a-f]{64}$', minLength: 64, maxLength: 64 } as const
+// OpenCode 2.5.1 rejects JSON Schema `pattern` in plugin RPC schemas.
+const nonce = { type: 'string', minLength: 64, maxLength: 64 } as const
 const empty = { type: 'object', properties: {}, required: [], additionalProperties: false } as const
 const confirmation = { type: 'object', properties: { nonce }, required: ['nonce'], additionalProperties: false } as const
 

@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run test:node && npm run test:bun",
     "test:node": "node --test '.github/scripts/*.test.mjs' 'spike/**/*.test.mjs'",
-    "test:bun": "bun test tests/storage.test.ts tests/workflow.test.ts",
+    "test:bun": "bun test tests/storage.test.ts tests/workflow.test.ts tests/phase3-rpc.test.ts",
     "test:host:api": "node tests/host-test.mjs --api",
     "test:host:tui": "node tests/host-test.mjs"
   },

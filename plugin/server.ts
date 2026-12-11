@@ -143,6 +143,7 @@ export default Plugin.define({
     const pilot = await ctx.rpc.register(PilotRpc, {
       challenge: async input => {
         const { nonce } = input as { nonce: string }
+        if (typeof nonce !== 'string' || nonce.length !== 64 || /[^0-9a-f]/.test(nonce)) throw new Error('Ungültiger Prüfwert.')
         await pilot.events.emit('confirmed', { nonce })
         return {}
       },
