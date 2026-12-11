@@ -2,6 +2,6 @@
   "name": "session-tree",
   "private": true,
   "type": "module",
-  "exports": { ".": "./server.mjs", "./tui": "./tui.mjs" },
+  "exports": { ".": "./server.ts", "./tui": "./tui.ts" },
   "dependencies": { "@opencode/plugin": "2.5.1" }
 }

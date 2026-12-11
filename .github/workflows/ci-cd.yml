@@ -18,10 +18,32 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - run: npm test
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:node
+
+  bun-integration:
+    runs-on: ubuntu-latest
+    env:
+      SESSION_TREE_TEST_PARENT: ${{ github.workspace }}/.session-tree/test
+      HOST_TEST_TMPDIR: ${{ github.workspace }}/.session-tree/test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install pinned test runtimes
+        run: npm install --global bun@1.4.5 @opencode/cli@2.5.1
+      - run: mkdir -p "$SESSION_TREE_TEST_PARENT"
+      - run: npm run test:bun
+      - run: npm run test:host:api
 
   release:
-    needs: test
+    needs: [test, bun-integration]
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     permissions:
       contents: write

@@ -3,7 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
+  "workspaces": ["plugin"],
   "scripts": {
-    "test": "node --test '.github/scripts/*.test.mjs' 'test/**/*.test.mjs' 'spike/**/*.test.mjs'"
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:node && npm run test:bun",
+    "test:node": "node --test '.github/scripts/*.test.mjs' 'spike/**/*.test.mjs'",
+    "test:bun": "bun test tests/storage.test.ts tests/workflow.test.ts",
+    "test:host:api": "node tests/host-test.mjs --api",
+    "test:host:tui": "node tests/host-test.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/bun": "1.4.5",
+    "@xterm/headless": "6.0.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
   }
 }

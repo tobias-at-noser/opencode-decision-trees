@@ -1,13 +1,18 @@
 import { Plugin } from '@opencode/plugin/tui'
-import { TreeRpc } from './rpc.mjs'
+import { TreeRpc } from './rpc.ts'
+import type { TreeCall, TreeInput, TreeInvoke, TreeResult } from './rpc.ts'
+
+type Project = TreeResult<'project'>
+// A rebase preview may come from persisted data, whose ID is a plain string.
+type Preview = { id: string }
 
 // Render untrusted tree data as plain text, including escaping terminal controls.
-const safe = value => String(value ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
-const line = value => safe(value).replace(/\n/g, '\\u000a')
-function projection(project) {
+const safe = (value: unknown) => String(value ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+const line = (value: unknown) => safe(value).replace(/\n/g, '\\u000a')
+function projection(project: Project) {
   const lines = [`Revision ${line(project.revision)}`]
   const nodes = [...(project.nodes ?? []), ...(project.provisionalNodes ?? [])]
-  const visit = (parent, depth, seen) => {
+  const visit = (parent: string | null, depth: number, seen: Set<string>) => {
     for (const node of nodes.filter(item => item.parentId === parent)) {
       if (seen.has(node.id)) continue
       seen.add(node.id)
@@ -26,14 +31,17 @@ export default Plugin.define({
   id: 'session-tree.tui',
   setup(context) {
     const dialog = context.ui.dialog
-    const invoke = async (action, data = {}) => JSON.parse((await context.client.rpc(TreeRpc).invoke({ action, data: JSON.stringify(data) })).data)
-    const prompt = async (title, description = '') => dialog.prompt({ title, description })
+    const invoke: TreeInvoke = async <A extends TreeCall>(...args: A): Promise<TreeResult<A[0]>> => {
+      const [action, data] = args
+      return JSON.parse(((await context.client.rpc(TreeRpc).invoke({ action, data: JSON.stringify(data) })) as { data: string }).data) as TreeResult<A[0]>
+    }
+    const prompt = async (title: string, description = '') => dialog.prompt({ title, description })
     const session = () => {
       const route = context.ui.router.current()
       if (route.type !== 'session') throw new Error('Bitte zuerst eine OpenCode-Session öffnen.')
       return route.sessionID
     }
-    const show = (title, data) => dialog.alert({ title, message: safe(JSON.stringify(data, null, 2)) })
+    const show = (title: string, data: unknown) => dialog.alert({ title, message: safe(JSON.stringify(data, null, 2)) })
     async function run() {
       try {
         const action = await dialog.select({ title: 'Session-Baum', options: [
@@ -43,7 +51,7 @@ export default Plugin.define({
           ['consolidate', 'Vorschläge verdichten'], ['edit', 'Inhalt ausdrücklich speichern'], ['undo', 'Annahme zurücknehmen'], ['export', 'Markdown einmalig ausgeben'],
         ].map(([value, title]) => ({ value, title })) })
         if (!action) return
-        if (action === 'project') return await dialog.alert({ title: 'Baum · schreibgeschützt', message: projection(await invoke('project')) })
+        if (action === 'project') return await dialog.alert({ title: 'Baum · schreibgeschützt', message: projection(await invoke('project', {})) })
         if (action === 'root') {
           const title = await prompt('Wurzeltitel'); if (title === undefined) return
           const body = await prompt('Wurzelbeschreibung'); if (body === undefined) return
@@ -64,10 +72,10 @@ export default Plugin.define({
         }
         if (action === 'review') {
           const proposalId = await prompt('Vorschlag-ID'); if (proposalId === undefined) return
-          let preview = await invoke('preview', { proposalId })
+          let preview: Preview | null = await invoke('preview', { proposalId })
           while (preview) {
             if (!await dialog.confirm({ title: 'Vorschau · ausdrücklich annehmen?', message: safe(JSON.stringify(preview, null, 2)), label: { confirm: 'Annehmen', cancel: 'Abbrechen' } })) return
-            const result = await invoke('accept', { previewId: preview.id })
+            const result: TreeResult<'accept'> = await invoke('accept', { previewId: preview.id })
             if (result?.status !== 'conflict') return await show('Ergebnis', result)
             await show('Konflikt · keine Änderung angenommen', { conflicts: result.conflicts, blocked: result.blocked })
             preview = result.nextPreview
@@ -95,16 +103,19 @@ export default Plugin.define({
           const nodeId = await prompt('Knoten-ID'); if (nodeId === undefined) return
           const raw = await prompt('Inhalt als JSON', '{"title":"...","body":"...","typeId":"builtin.result"}'); if (raw === undefined) return
           if (!await dialog.confirm({ title: 'Inhalt speichern?', message: safe(raw) })) return
-          return await show('Ergebnis', await invoke('edit', { nodeId, fields: JSON.parse(raw) }))
+          return await show('Ergebnis', await invoke('edit', { nodeId, fields: JSON.parse(raw) as TreeInput<'edit'>['fields'] }))
         }
         if (action === 'revise' || action === 'consolidate') {
           const ids = await prompt(action === 'revise' ? 'Vorschlag-ID' : 'Vorschlag-IDs (Komma)'); if (ids === undefined) return
           const raw = await prompt('Operationen als JSON-Array'); if (raw === undefined) return
           if (!await dialog.confirm({ title: 'Vorschlag ausdrücklich ändern?', message: safe(raw) })) return
-          const input = action === 'revise' ? { proposalId: ids, operations: JSON.parse(raw) } : { proposalIds: ids.split(',').map(s => s.trim()).filter(Boolean), operations: JSON.parse(raw) }
-          return await show('Ergebnis', await invoke(action, input))
+          const operations = JSON.parse(raw) as TreeInput<'revise'>['operations']
+          const result = action === 'revise'
+            ? await invoke('revise', { proposalId: ids, operations })
+            : await invoke('consolidate', { proposalIds: ids.split(',').map(s => s.trim()).filter(Boolean), operations })
+          return await show('Ergebnis', result)
         }
-      } catch (error) { await dialog.alert({ title: 'Session-Baum · Fehler', message: safe(error?.message ?? error) }) }
+      } catch (error) { await dialog.alert({ title: 'Session-Baum · Fehler', message: safe((error as { message?: unknown } | null | undefined)?.message ?? error) }) }
     }
     context.keymap.layer(() => ({ mode: 'global', commands: [{ id: 'session-tree.menu', title: 'Session-Baum', palette: true, slash: { name: 'sessionbaum' }, run }] }))
   },
