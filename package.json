@@ -1,0 +1,9 @@
+{
+  "name": "opencode-decision-trees",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test '.github/scripts/*.test.mjs' 'test/**/*.test.mjs' 'spike/**/*.test.mjs'"
+  }
+}
