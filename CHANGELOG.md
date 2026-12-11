@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/tobias-at-noser/opencode-decision-trees/compare/v0.1.0...v0.1.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* support direct GitHub plugin installation ([8799e58](https://github.com/tobias-at-noser/opencode-decision-trees/commit/8799e581f10189d281d9f916b7f6274dfdea7f3973379eb1df03a1ce21efc094))
+
 ## 0.1.0 (2026-12-11)
 
 
