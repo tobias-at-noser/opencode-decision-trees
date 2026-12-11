@@ -39,3 +39,33 @@ export const TreeRpc = Rpc.define({
   },
   events: {},
 })
+
+const nonce = { type: 'string', pattern: '^[0-9a-f]{64}$', minLength: 64, maxLength: 64 } as const
+const empty = { type: 'object', properties: {}, required: [], additionalProperties: false } as const
+const confirmation = { type: 'object', properties: { nonce }, required: ['nonce'], additionalProperties: false } as const
+
+// Read-only pilot protocol, separate from the TUI's action transport.
+export const PilotRpc = Rpc.define({
+  id: 'session-tree-pilot',
+  methods: {
+    challenge: { input: confirmation, output: empty },
+    projection: {
+      input: empty,
+      output: {
+        type: 'object',
+        properties: {
+          revision: { type: 'number' },
+          nodes: { type: 'array', items: {
+            type: 'object',
+            properties: { id: { type: 'string' }, parentId: { type: ['string', 'null'] }, title: { type: 'string' }, status: { type: 'string' }, provisional: { type: 'boolean' } },
+            required: ['id', 'parentId', 'title', 'status', 'provisional'],
+            additionalProperties: false,
+          } },
+        },
+        required: ['revision', 'nodes'],
+        additionalProperties: false,
+      },
+    },
+  },
+  events: { confirmed: { schema: confirmation } },
+})
