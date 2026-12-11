@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = process.env.HOST_TEST_OPENCODE || 'opencode'
 const bun = process.env.HOST_TEST_BUN || 'bun'
+const plugin = process.env.HOST_TEST_PLUGIN
 assert.equal(spawnSync(cli, ['--version'], { encoding: 'utf8' }).stdout.trim(), 'opencode v2.5.1')
 const apiMode = process.argv.includes('--api')
 const Terminal = apiMode ? null : (await import('@xterm/headless')).default.Terminal
@@ -21,6 +22,7 @@ const root = await mkdtemp(join(tempParent, 'opencode-host-phase2-'))
 const workspace = join(root, 'workspace')
 for (const d of ['workspace', 'home', 'config', 'data', 'cache', 'state', 'runtime']) await mkdir(join(root, d))
 const env = { HOME: join(root, 'home'), XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'), XDG_RUNTIME_DIR: join(root, 'runtime'), PATH: process.env.PATH, TERM: 'xterm-256color', LANG: 'C.UTF-8', OPENCODE_DISABLE_FREE_MODELS: '1', NO_PROXY: '127.0.0.1,localhost' }
+if (process.env.HOST_TEST_GIT_CONFIG) env.GIT_CONFIG_GLOBAL = process.env.HOST_TEST_GIT_CONFIG
 function core(action, ...args) {
   const result = spawnSync(bun, [join(here, 'host-workspace.ts'), workspace, action, ...args], { encoding: 'utf8', env })
   assert.equal(result.status, 0, `core ${action}: ${result.stderr}`)
@@ -89,20 +91,20 @@ const relay = createServer(async (req, res) => {
 await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve))
 const portServer = createServer(); await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve)); const port = portServer.address().port; await new Promise(resolve => portServer.close(resolve))
 const base = `http://127.0.0.1:${port}`
-await writeFile(join(workspace, 'opencode.json'), JSON.stringify({ model: 'host/phase2', providers: { host: { name: 'Host test', package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: `http://127.0.0.1:${relay.address().port}/v1` }, models: { phase2: { capabilities: { tools: true, input: ['text'], output: ['text'] }, limit: { context: 32768, output: 2048 } } } } }, plugins: ['-opencode.provider.ollama', '-opencode.provider.lmstudio', '-opencode.provider.vllm', { package: resolve(here, '../plugin') }] }))
+await writeFile(join(workspace, 'opencode.json'), JSON.stringify({ model: 'host/phase2', providers: { host: { name: 'Host test', package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: `http://127.0.0.1:${relay.address().port}/v1` }, models: { phase2: { capabilities: { tools: true, input: ['text'], output: ['text'] }, limit: { context: 32768, output: 2048 } } } } }, plugins: ['-opencode.provider.ollama', '-opencode.provider.lmstudio', '-opencode.provider.vllm', plugin || resolve(here, '..')] }))
 let server, tui, screen, password, before, after, serverLog = '', tuiLog = ''
 const screenText = () => screen ? Array.from({ length: screen.rows }, (_, row) =>
   screen.buffer.active.getLine(screen.buffer.active.viewportY + row)?.translateToString(true) ?? '').join('\n') : ''
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 // OpenCode may install dependencies before the first workspace request finishes.
-const apiTimeout = 30000
+const hostTimeout = plugin ? 120000 : 30000
 async function until(fn, label) {
-  const end = Date.now() + 30000
+  const end = Date.now() + hostTimeout
   while (Date.now() < end) { if (providerError) throw providerError; if (server?.exitCode !== null) throw Error(`server exited: ${serverLog}`); const value = await fn(); if (value) return value; await delay(100) }
   throw Error(`timeout ${label}\n${serverLog.slice(-5000)}\n${screenText()}`)
 }
 async function api(path, method = 'GET', data) {
-  const response = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-opencode-directory': workspace, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }, ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(apiTimeout) })
+  const response = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-opencode-directory': workspace, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }, ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(hostTimeout) })
     .catch(error => { throw new Error(`${method} ${path}: ${error.message}`, { cause: error }) })
   const text = await response.text(); if (!response.ok) throw Error(`${method} ${path}: ${response.status} ${text}`); return text ? JSON.parse(text) : null
 }
