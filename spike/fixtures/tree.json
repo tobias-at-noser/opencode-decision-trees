@@ -1,0 +1,18 @@
+{
+  "rootId": "root",
+  "anchorId": "anchor",
+  "revisions": {
+    "A": [
+      {"id":"root","parentId":null,"title":"Testuntersuchung","description":"Synthetischer Baum für Phase 1.","status":"geprüft"},
+      {"id":"anchor","parentId":"root","title":"Messreihe","description":"Startpunkt für die Untersuchung.","status":"offen"},
+      {"id":"sample","parentId":"anchor","title":"Stichprobe","description":"Fixture-Nachkomme ALPHA.","status":"offen"},
+      {"id":"sibling","parentId":"root","title":"Vergleichsreihe","description":"Ausserhalb des Startteilbaums.","status":"geprüft"}
+    ],
+    "B": [
+      {"id":"root","parentId":null,"title":"Testuntersuchung","description":"Synthetischer Baum für Phase 1.","status":"geprüft"},
+      {"id":"anchor","parentId":"root","title":"Messreihe","description":"Startpunkt für die Untersuchung.","status":"offen"},
+      {"id":"sample","parentId":"anchor","title":"Stichprobe","description":"Fixture-Nachkomme BETA.","status":"geprüft"},
+      {"id":"sibling","parentId":"root","title":"Vergleichsreihe","description":"Ausserhalb des Startteilbaums.","status":"geprüft"}
+    ]
+  }
+}
