@@ -15,10 +15,7 @@ test('pilot protocol restricts its schemas and preserves nonce constraints', () 
   assert.deepEqual(input, PilotRpc.events.confirmed.schema)
   assert.equal(input.additionalProperties, false)
   assert.deepEqual(input.required, ['nonce'])
-  const schema = input.properties.nonce
-  const valid = (nonce: string) => nonce.length >= schema.minLength && nonce.length <= schema.maxLength && new RegExp(schema.pattern).test(nonce)
-  assert(valid('a0'.repeat(32)))
-  for (const nonce of ['a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'g'.repeat(64), 'a'.repeat(64) + '\n']) assert(!valid(nonce))
+  assert.deepEqual(input.properties.nonce, { type: 'string', minLength: 64, maxLength: 64 })
   assert.equal(PilotRpc.methods.projection.output.additionalProperties, false)
   assert.equal(PilotRpc.methods.projection.output.properties.nodes.items.additionalProperties, false)
 })
@@ -54,6 +51,10 @@ test('pilot uses the setup workspace and emits only the challenge nonce', async 
     }
     const a = await start(dirs[0]), b = await start(dirs[1])
     const nonce = '0123456789abcdef'.repeat(4)
+    for (const invalid of ['a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'g'.repeat(64), 'a'.repeat(63) + '\n']) {
+      await assert.rejects(a.handlers.challenge({ nonce: invalid }), /Ungültiger Prüfwert/)
+    }
+    assert.deepEqual(a.events, [])
     assert.deepEqual(await a.handlers.challenge({ nonce }), {})
     assert.deepEqual(a.events, [{ name: 'confirmed', data: { nonce }, location: dirs[0] }])
     assert.deepEqual(b.events, [])
