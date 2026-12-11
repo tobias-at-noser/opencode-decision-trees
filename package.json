@@ -1,6 +1,6 @@
 {
   "name": "opencode-decision-trees",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -8,7 +8,10 @@
     ".": "./plugin/server.ts",
     "./tui": "./plugin/tui.ts"
   },
-  "files": ["core/", "plugin/"],
+  "files": [
+    "core/",
+    "plugin/"
+  ],
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
