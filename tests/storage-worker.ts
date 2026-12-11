@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from 'node:fs'
-import { openWorkspace } from '../core/workspace.mjs'
+import { openWorkspace } from '../core/workspace.ts'
 
 const [directory, previewId, marker, gate] = process.argv.slice(2)
 const w = openWorkspace(directory)

@@ -22,8 +22,8 @@ test("snapshots never read changed source data; projection shows current status 
   fixture.anchorId = "sibling"
   assert.match(a.read("sample").description, /ALPHA/)
   assert.match(b.read("sample").description, /BETA/)
-  assert.match(a.project(), /^    Stichprobe \[offen\]$/m)
-  assert.match(b.project(), /^    Stichprobe \[geprüft\]$/m)
+  assert.match(a.project(), /^ {4}Stichprobe \[offen\]$/m)
+  assert.match(b.project(), /^ {4}Stichprobe \[geprüft\]$/m)
   assert.equal(Object.isFrozen(a.read("sample")), true)
   assert.throws(() => openSnapshot(fixture, "unknown"), /Unbekannte Testrevision/)
 })

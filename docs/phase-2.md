@@ -16,11 +16,11 @@ Basis: `fa67fe7` auf `origin/phase-1`; beide [Phase-1-Nachweise](phase-1.md) sin
 
 ```bash
 mkdir -p .session-tree/test
-SESSION_TREE_TEST_PARENT="$PWD/.session-tree/test" bun test tests/storage.test.mjs tests/workflow.test.mjs
+SESSION_TREE_TEST_PARENT="$PWD/.session-tree/test" npm run test:bun
 git check-ignore .session-tree/workspace.sqlite .session-tree/workspace.sqlite-journal
 ```
 
-`storage.test.mjs`: Migration v1→v2; Öffnungs-/Journalfehler; Prozess per `SIGKILL` bei beobachteter Journaldatei und blockiertem Commit sowie nach erfolgreichem Commit vor Antwort; offene Arbeit und beide vollständigen Stände nach Wiederöffnung; zwei Prozesse mit derselben Annahme-ID sowie zwei konkurrierende Annahmen mit unterschiedlichen IDs für denselben Knoten. `workflow.test.mjs`: eine Bauminstanz für Teilbaumgrenzen, konkurrierende Vorschläge, Statusübergänge, Konflikte nach Verschiebung, erneuten Konflikt, Nichtbeteiligte, reversible Strukturänderungen, Definitionen nach Neustart und einmalige Markdown-Ausgabe.
+`storage.test.ts`: Migration v1→v2; Öffnungs-/Journalfehler; Prozess per `SIGKILL` bei beobachteter Journaldatei und blockiertem Commit sowie nach erfolgreichem Commit vor Antwort; offene Arbeit und beide vollständigen Stände nach Wiederöffnung; zwei Prozesse mit derselben Annahme-ID sowie zwei konkurrierende Annahmen mit unterschiedlichen IDs für denselben Knoten. `workflow.test.ts`: eine Bauminstanz für Teilbaumgrenzen, konkurrierende Vorschläge, Statusübergänge, Konflikte nach Verschiebung, erneuten Konflikt, Nichtbeteiligte, reversible Strukturänderungen, Definitionen nach Neustart und einmalige Markdown-Ausgabe.
 
 ## Bediengrenzen
 
@@ -30,7 +30,7 @@ Der Exporter formatiert nur einen vorbereiteten Inhalt. Die Auswahl und das Ziel
 
 ## OpenCode lokal laden
 
-Das Plugin ist Opt-in. In der OpenCode-Konfiguration des Ziel-Workspace ergänzen (andere Einträge beibehalten):
+Das Plugin ist Opt-in. Server und TUI werden direkt aus den TypeScript-Entrypoints des Checkouts geladen, ohne separaten Build. In der OpenCode-Konfiguration des Ziel-Workspace ergänzen (andere Einträge beibehalten):
 
 ```json
 {
@@ -54,9 +54,10 @@ Geprüft mit regulärem OpenCode v2.5.1, isoliertem Profil auf dem oben genannte
 
 ```bash
 # OpenCode v2.5.1, Node.js, Bun und python3 auf PATH.
+npm ci
 mkdir -p .session-tree/test
-HOST_TEST_TMPDIR="$PWD/.session-tree/test" node tests/host-test.mjs
-HOST_TEST_TMPDIR="$PWD/.session-tree/test" node tests/host-test.mjs --api
+HOST_TEST_TMPDIR="$PWD/.session-tree/test" npm run test:host:tui
+HOST_TEST_TMPDIR="$PWD/.session-tree/test" npm run test:host:api
 ```
 
 Alternativ akzeptiert die Testdatei `HOST_TEST_OPENCODE` und `HOST_TEST_BUN` als ausführbare Pfade. OpenCode kann beim Test unterhalb des Git-Checkouts Warnungen seiner eigenen Git-Snapshots melden; geprüft werden Tree-SQLite und Verlauf, nicht OpenCodes Git-Snapshots.

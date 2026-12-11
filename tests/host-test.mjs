@@ -13,6 +13,7 @@ const cli = process.env.HOST_TEST_OPENCODE || 'opencode'
 const bun = process.env.HOST_TEST_BUN || 'bun'
 assert.equal(spawnSync(cli, ['--version'], { encoding: 'utf8' }).stdout.trim(), 'opencode v2.5.1')
 const apiMode = process.argv.includes('--api')
+const Terminal = apiMode ? null : (await import('@xterm/headless')).default.Terminal
 const keep = process.argv.includes('--keep')
 const tempParent = process.env.HOST_TEST_TMPDIR || tmpdir()
 await mkdir(tempParent, { recursive: true })
@@ -21,7 +22,7 @@ const workspace = join(root, 'workspace')
 for (const d of ['workspace', 'home', 'config', 'data', 'cache', 'state', 'runtime']) await mkdir(join(root, d))
 const env = { HOME: join(root, 'home'), XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'), XDG_RUNTIME_DIR: join(root, 'runtime'), PATH: process.env.PATH, TERM: 'xterm-256color', LANG: 'C.UTF-8', OPENCODE_DISABLE_FREE_MODELS: '1', NO_PROXY: '127.0.0.1,localhost' }
 function core(action, ...args) {
-  const result = spawnSync(bun, [join(here, 'host-workspace.mjs'), workspace, action, ...args], { encoding: 'utf8', env })
+  const result = spawnSync(bun, [join(here, 'host-workspace.ts'), workspace, action, ...args], { encoding: 'utf8', env })
   assert.equal(result.status, 0, `core ${action}: ${result.stderr}`)
   return JSON.parse(result.stdout)
 }
@@ -89,15 +90,20 @@ await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve))
 const portServer = createServer(); await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve)); const port = portServer.address().port; await new Promise(resolve => portServer.close(resolve))
 const base = `http://127.0.0.1:${port}`
 await writeFile(join(workspace, 'opencode.json'), JSON.stringify({ model: 'host/phase2', providers: { host: { name: 'Host test', package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: `http://127.0.0.1:${relay.address().port}/v1` }, models: { phase2: { capabilities: { tools: true, input: ['text'], output: ['text'] }, limit: { context: 32768, output: 2048 } } } } }, plugins: ['-opencode.provider.ollama', '-opencode.provider.lmstudio', '-opencode.provider.vllm', { package: resolve(here, '../plugin') }] }))
-let server, tui, password, before, after, serverLog = '', tuiLog = ''
+let server, tui, screen, password, before, after, serverLog = '', tuiLog = ''
+const screenText = () => screen ? Array.from({ length: screen.rows }, (_, row) =>
+  screen.buffer.active.getLine(screen.buffer.active.viewportY + row)?.translateToString(true) ?? '').join('\n') : ''
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+// OpenCode may install dependencies before the first workspace request finishes.
+const apiTimeout = 30000
 async function until(fn, label) {
   const end = Date.now() + 30000
   while (Date.now() < end) { if (providerError) throw providerError; if (server?.exitCode !== null) throw Error(`server exited: ${serverLog}`); const value = await fn(); if (value) return value; await delay(100) }
-  throw Error(`timeout ${label}\n${serverLog.slice(-5000)}\n${tuiLog.slice(-5000)}`)
+  throw Error(`timeout ${label}\n${serverLog.slice(-5000)}\n${screenText()}`)
 }
 async function api(path, method = 'GET', data) {
-  const response = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-opencode-directory': workspace, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }, ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(5000) })
+  const response = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-opencode-directory': workspace, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }, ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(apiTimeout) })
+    .catch(error => { throw new Error(`${method} ${path}: ${error.message}`, { cause: error }) })
   const text = await response.text(); if (!response.ok) throw Error(`${method} ${path}: ${response.status} ${text}`); return text ? JSON.parse(text) : null
 }
 async function startServer() {
@@ -121,28 +127,54 @@ try {
     while (path) { const page = await api(path); all.push(...page.data); const cursor = page.data.length ? page.cursor?.next : null; if (!cursor) break; assert.ok(!cursors.has(cursor)); cursors.add(cursor); path = `/api/session/${id}/message?cursor=${encodeURIComponent(cursor)}` }
     return all
   }
-  const send = async text => apiMode ? api(`/api/session/${id}/prompt`, 'POST', { text }) : tui.stdin.write(text + '\n')
-  const menu = async action => {
-    await send('/sessionbaum'); await delay(300); await send(''); await delay(500)
-    await send(action); await delay(600)
+  const send = async text => {
+    if (apiMode) return api(`/api/session/${id}/prompt`, 'POST', { text })
+    if (text) {
+      tui.stdin.write(text)
+      await delay(100) // Keep Enter out of the terminal's paste detection window.
+    }
+    tui.stdin.write('\r')
+  }
+  // A PTY emits screen diffs. Match visible text rather than raw bytes or old dialogs.
+  const waitText = text => until(() => screenText().includes(text), `TUI: ${text}`)
+  const enter = async (input, text) => {
+    await send(input)
+    await waitText(text)
+  }
+  const dismiss = async text => {
+    await waitText(text)
+    await send('')
+    await until(() => !screenText().includes(text), `TUI: close ${text}`)
+  }
+  const openMenu = async () => {
+    tui.stdin.write('/sessionbaum')
+    await waitText('Session-Baum') // Wait for the plugin command in autocomplete.
+    await enter('', 'Baum anzeigen')
+  }
+  const menu = async (action, next) => {
+    await openMenu()
+    await enter(action, next)
   }
   async function startTui() {
-    const offset = tuiLog.length
-    tui = spawn('python3', [resolve(here, '../spike/host-test-pty.py'), cli, '--server', base, '--session', id, '--auto', workspace], { cwd: workspace, env: { ...env, OPENCODE_PASSWORD: password }, stdio: ['pipe', 'pipe', 'pipe'] })
-    tui.stdout.on('data', x => tuiLog += x); tui.stderr.on('data', x => tuiLog += x)
-    await until(() => (tuiLog.slice(offset).includes('Host Phase 2') || tuiLog.slice(offset).includes('Ask anything')) && tuiLog.slice(offset).includes('phase2'), 'TUI'); await delay(1500)
+    screen?.dispose()
+    const terminal = new Terminal({ rows: 40, cols: 120, allowProposedApi: true })
+    screen = terminal
+    tui = spawn('python3', [resolve(here, '../spike/host-test-pty.py'), '--raw-input', cli, '--server', base, '--session', id, '--auto', workspace], { cwd: workspace, env: { ...env, OPENCODE_PASSWORD: password }, stdio: ['pipe', 'pipe', 'pipe'] })
+    tui.stdout.on('data', x => { tuiLog += x; terminal.write(x) }); tui.stderr.on('data', x => tuiLog += x)
+    await waitText('phase2 Host test')
   }
   if (!apiMode) {
     await startTui()
-    await menu('Wurzel anlegen')
-    await send('Host root'); await delay(500); await send('Root description'); await delay(500)
+    await menu('Wurzel anlegen', 'Wurzeltitel')
+    await enter('Host root', 'Wurzelbeschreibung')
+    await send('Root description')
     await until(() => core('project').nodes.some(n => n.title === 'Host root'), 'TUI root')
     fixture = core('seed-child')
-    await send(''); await delay(300)
-    await menu('Aktuelle Session an Knoten binden')
-    await send(fixture.rootId); await delay(500); await send('builtin.general')
+    await dismiss(`"id": "${fixture.rootId}"`)
+    await menu('Aktuelle Session an Knoten binden', 'Knoten-ID')
+    await enter(fixture.rootId, 'Preset-ID'); await send('builtin.general')
     await until(() => core('project').sessions.some(s => s.sessionId === id && s.presetId === 'builtin.general'), 'TUI session binding')
-    await send(''); await delay(300)
+    await dismiss('Session gebunden')
   } else {
     fixture = core('setup')
     core('bind', id, fixture.rootId)
@@ -162,36 +194,31 @@ try {
   assert.deepEqual(core('project'), project, 'open review did not survive restart')
   if (!apiMode) {
     await startTui()
-    await send('/sessionbaum')
-    await delay(300); await send('')
-    await until(() => tuiLog.includes('Baum anzeigen'), 'tree menu')
+    await openMenu()
     await send('')
-    await until(() => tuiLog.includes('Baum · schreibgeschützt') && tuiLog.includes('Model proposal'), 'read-only projection')
-    assert.match(tuiLog, /Host root \[offen\]/)
-    assert.match(tuiLog, /Sample \[offen\]/)
-    assert.match(tuiLog, /Model proposal \[vorgeschlagen\]/)
+    await waitText('Baum · schreibgeschützt')
+    assert.match(screenText(), /Host root \[offen\]/)
+    assert.match(screenText(), /Sample \[offen\]/)
+    assert.match(screenText(), /Model proposal \[vorgeschlagen\]/)
     assert.equal(requests.length, 6, 'projection made a model request')
-    await send('')
-    await delay(300)
-    const menuStart = tuiLog.length
-    await send('/sessionbaum'); await delay(300); await send('')
-    await until(() => tuiLog.slice(menuStart).includes('Vorschlag prüfen'), 'review menu')
-    await send('Vorschlag prüfen')
-    await delay(600)
-    await send(proposal.id)
-    await delay(600)
+    await dismiss('Baum · schreibgeschützt')
+    await menu('Vorschlag prüfen', 'Vorschlag-ID')
+    await enter(proposal.id, 'ausdrücklich annehmen?')
     core('edit-root', fixture.rootId)
     await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'conflict', 'first acceptance conflicts')
     assert.ok(!core('project').nodes.some(n => n.title === 'Model proposal'), 'partial acceptance')
-    await delay(500); await send(''); await delay(500); await send('')
+    await waitText('Konflikt · keine Änderung angenommen')
+    await enter('', 'ausdrücklich annehmen?')
+    await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'accepted', 'explicit acceptance')
     assert.equal(requests.length, 6, 'acceptance made a model request')
-    await delay(500); await send(''); await delay(300)
-    const afterAcceptance = tuiLog.length
-    await menu('Baum anzeigen')
-    await until(() => tuiLog.slice(afterAcceptance).includes('Host root [geprüft]') && tuiLog.slice(afterAcceptance).includes('Sample [offen]') && tuiLog.slice(afterAcceptance).includes('Model proposal [geprüft]'), 'mixed status projection after acceptance')
-    await send(''); await delay(300)
+    await dismiss('Ergebnis')
+    await menu('Baum anzeigen', 'Baum · schreibgeschützt')
+    await waitText('Host root [geprüft]')
+    assert.match(screenText(), /Sample \[offen\]/)
+    assert.match(screenText(), /Model proposal \[geprüft\]/)
+    await dismiss('Baum · schreibgeschützt')
   }
   const invalidId = (await api('/api/session', 'POST', { title: 'Invalid anchor' })).data.id
   core('invalid-anchor', invalidId, fixture.rootId)
@@ -210,12 +237,10 @@ try {
   const subtree = finalProject.proposals.find(p => p.operations.some(o => o.title === 'Subtree proposal'))
   assert.ok(subtree); assert.equal(subtree.sessionId, secondId); assert.equal(subtree.anchorId, fixture.nodeId); assert.equal(subtree.status, 'open')
   if (!apiMode) {
-    const exportStart = tuiLog.length
-    await menu('Markdown einmalig ausgeben')
-    await send(fixture.rootId); await delay(500)
-    await send(''); await delay(500)
-    await until(() => tuiLog.slice(exportStart).includes('Markdown · einmalige Ausgabe'), 'one-time Markdown dialog')
-    assert.ok(tuiLog.slice(exportStart).includes('Root description'), 'export content missing')
+    await menu('Markdown einmalig ausgeben', 'Knoten-IDs')
+    await enter(fixture.rootId, 'Ausgabevorschau')
+    await enter('', 'Markdown · einmalige Ausgabe')
+    assert.match(screenText(), /Root description/, 'export content missing')
     assert.equal(requests.length, 9, 'export made a model request')
     assert.deepEqual(await messages(), restartedMessages, 'TUI operations rewrote the session transcript')
     await send('')
@@ -224,6 +249,7 @@ try {
 } finally {
   if (keep) { await writeFile(join(root, 'requests.json'), JSON.stringify(requests, null, 2)); await writeFile(join(root, 'server.log'), serverLog); await writeFile(join(root, 'tui.log'), tuiLog); console.error(`Artifacts: ${root}`) }
   await stopTui()
+  screen?.dispose()
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await Promise.race([new Promise(resolve => server.once('exit', resolve)), delay(2000)]); if (server.exitCode === null) server.kill('SIGKILL') }
   await new Promise(resolve => relay.close(resolve)); if (!keep) await rm(root, { recursive: true, force: true })
 }

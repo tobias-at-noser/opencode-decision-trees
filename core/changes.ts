@@ -1,8 +1,9 @@
-import { check, text } from './definitions.mjs'
+import { check, text } from './definitions.ts'
+import type { Base, Conflict, Operation, Plan, RevisionValue, TreeNode, TypeDefinition } from './types.ts'
 
-export function pathTo(nodes, id) {
-  const path = []
-  const seen = new Set()
+export function pathTo(nodes: Map<string, TreeNode>, id: string | null): TreeNode[] {
+  const path: TreeNode[] = []
+  const seen = new Set<string>()
   while (id !== null) {
     const node = nodes.get(id)
     check(node && !seen.has(id), 'Anker fehlt oder Struktur enthält einen Zyklus.')
@@ -11,43 +12,44 @@ export function pathTo(nodes, id) {
   return path
 }
 
-const fields = {
+const fields: Record<string, string[]> = {
   create: ['parentId', 'title', 'body', 'typeId'],
   edit: ['id', 'title', 'body', 'typeId'],
   move: ['id', 'parentId'],
   prune: ['id'],
 }
 
-export function normalize(operations, id, previous = []) {
+export function normalize(operations: unknown, id: () => string, previous: Operation[] = []): Operation[] {
   check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100, '1–100 strukturierte Operationen erwartet.')
   const createIds = new Set(previous.filter((op) => op.kind === 'create').map((op) => op.id))
-  return operations.map((op) => {
-    const keys = op && Object.hasOwn(fields, op.kind) && fields[op.kind]
+  return operations.map((raw: unknown) => {
+    const op = raw as Record<string, unknown>
+    const keys = op && typeof op.kind === 'string' && Object.hasOwn(fields, op.kind) && fields[op.kind]
     const retainedId = op?.kind === 'create' && Object.hasOwn(op, 'id')
-    check(keys && (!retainedId || createIds.delete(op.id)) && Object.keys(op).length === keys.length + 1 + Number(retainedId) && keys.every((key) => Object.hasOwn(op, key) && (key === 'body' ? typeof op[key] === 'string' : text(op[key]) || (key === 'typeId' && op.kind === 'edit' && op[key] === null))), 'Ungültige Operation oder Pflichtfelder.')
-    return { ...op, ...(op.kind === 'create' && !retainedId ? { id: id() } : {}) }
+    check(keys && (!retainedId || createIds.delete(op.id as string)) && Object.keys(op).length === keys.length + 1 + Number(retainedId) && keys.every((key) => Object.hasOwn(op, key) && (key === 'body' ? typeof op[key] === 'string' : text(op[key]) || (key === 'typeId' && op.kind === 'edit' && op[key] === null))), 'Ungültige Operation oder Pflichtfelder.')
+    return { ...op, ...(op.kind === 'create' && !retainedId ? { id: id() } : {}) } as Operation
   })
 }
 
-export function planChanges(nodes, operations, anchorId, types, { allowRemovedTypes = false } = {}) {
+export function planChanges(nodes: Map<string, TreeNode>, operations: Operation[], anchorId: string, types: Map<string, TypeDefinition>, { allowRemovedTypes = false } = {}): Plan {
   const next = new Map(nodes)
-  const before = new Map()
-  const base = new Map()
-  const children = (map, id) => [...map.values()].filter((node) => node.parentId === id)
-  const depend = (kind, id) => base.set(`${kind}:${id}`, revisionOf(nodes, kind, id))
-  const scoped = (id) => {
+  const before = new Map<string, TreeNode | null>()
+  const base = new Map<string, RevisionValue>()
+  const children = (map: Map<string, TreeNode>, id: string) => [...map.values()].filter((node) => node.parentId === id)
+  const depend = (kind: string, id: string) => base.set(`${kind}:${id}`, revisionOf(nodes, kind, id))
+  const scoped = (id: string) => {
     const path = pathTo(next, id)
     const i = path.findIndex((node) => node.id === anchorId)
     check(i >= 0, 'Ziel ausserhalb des Startteilbaums.')
     for (const node of path.slice(i)) depend('edgeRevision', node.id)
-    return next.get(id)
+    return path[path.length - 1]
   }
-  const put = (id, node) => {
+  const put = (id: string, node: TreeNode | null) => {
     if (!before.has(id)) before.set(id, nodes.get(id) ?? null)
     if (node) next.set(id, node)
     else next.delete(id)
   }
-  const impacts = []
+  const impacts: Plan['impacts'] = []
   for (const op of operations) {
     if (op.kind === 'create') {
       scoped(op.parentId); depend('revision', op.id)
@@ -67,7 +69,7 @@ export function planChanges(nodes, operations, anchorId, types, { allowRemovedTy
       scoped(node.parentId); scoped(op.parentId)
       check(!pathTo(next, op.parentId).some((item) => item.id === op.id), 'Zyklus durch Verschieben.')
       put(op.id, { ...node, parentId: op.parentId, status: 'geprüft' })
-    } else {
+    } else if (op.kind === 'prune') {
       check(node.parentId !== null, 'Die Wurzel kann nicht ausgeblendet werden.')
       scoped(node.parentId)
       const removed = [node]
@@ -77,12 +79,12 @@ export function planChanges(nodes, operations, anchorId, types, { allowRemovedTy
         removed.push(...children(next, item.id)); put(item.id, null)
       }
       impacts.push({ nodeId: op.id, children: removed.slice(1).map((item) => item.id), sources: removed.flatMap((item) => item.sources ?? []), exportSelection: removed.map((item) => item.id) })
-    }
+    } else throw new Error('Ungültige Operation oder Pflichtfelder.')
   }
   return { base: Object.fromEntries(base), impacts, changes: [...before].map(([id, previous]) => ({ id, before: previous, after: next.get(id) ?? null })) }
 }
 
-export function conflictsFor(nodes, base) {
+export function conflictsFor(nodes: Map<string, TreeNode>, base: Base): Conflict[] {
   return Object.entries(base).flatMap(([key, expected]) => {
     const separator = key.indexOf(':')
     const kind = key.slice(0, separator); const nodeId = key.slice(separator + 1)
@@ -91,6 +93,6 @@ export function conflictsFor(nodes, base) {
   })
 }
 
-export function revisionOf(nodes, kind, id) {
-  return kind === 'children' ? [...nodes.values()].filter((n) => n.parentId === id).map((n) => [n.id, n.edgeRevision]).sort() : nodes.get(id)?.[kind] ?? null
+export function revisionOf(nodes: Map<string, TreeNode>, kind: string, id: string): RevisionValue {
+  return kind === 'children' ? [...nodes.values()].filter((n) => n.parentId === id).map((n) => [n.id, n.edgeRevision]).sort() : (nodes.get(id) as unknown as Record<string, RevisionValue> | undefined)?.[kind] ?? null
 }
