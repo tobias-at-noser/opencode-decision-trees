@@ -23,6 +23,8 @@ HOST_TEST_TMPDIR="$PWD/.session-tree/test" npm run test:host:tui
 
 Der PTY-Smoke bleibt eine separate lokale Prüfung: Der API-Smoke prüft nicht, ob `/sessionbaum` und die Dialoge im Terminal funktionieren. Die Speichergarantien und der Host-Testumfang sind in [Phase 2](phase-2.md) beschrieben.
 
+Standardmässig laden beide Host-Tests das lokale Root-Paket. Um stattdessen die Installation des veröffentlichten Stands mit leerem OpenCode-Cache zu prüfen, setze `HOST_TEST_PLUGIN=github:tobias-at-noser/opencode-decision-trees` vor den jeweiligen Testbefehl. Der lokale Checkout und der GitHub-Stand sollten dieselbe Version des Plugins enthalten.
+
 ## GitHub-Einstellung
 
 Unter **Settings → Actions → General → Workflow permissions** muss **Allow GitHub Actions to create and approve pull requests** erlaubt sein. Für den Standardablauf ist kein zusätzliches Secret nötig. Wenn der CI-Lauf des automatisch erstellten Release-PRs auf Freigabe wartet, im PR auf **Approve workflows to run** klicken. Das ist vor dem Merge nötig, wenn Branch Protection einen erfolgreichen CI-Lauf verlangt.

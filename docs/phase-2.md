@@ -30,13 +30,7 @@ Der Exporter formatiert nur einen vorbereiteten Inhalt. Die Auswahl und das Ziel
 
 ## OpenCode lokal laden
 
-Das Plugin ist Opt-in. Server und TUI werden direkt aus den TypeScript-Entrypoints des Checkouts geladen, ohne separaten Build. In der OpenCode-Konfiguration des Ziel-Workspace ergänzen (andere Einträge beibehalten):
-
-```json
-{
-  "plugins": [{ "package": "/absoluter/pfad/zum/checkout/plugin" }]
-}
-```
+Das Plugin ist Opt-in. Siehe [Direkt aus GitHub installieren](../README.md#direkt-aus-github-installieren). Das Paket an der Repository-Wurzel enthält Server, TUI und den gemeinsamen Kern; ein separater Build ist nicht nötig.
 
 Im regulären OpenCode-TUI `/sessionbaum` öffnen. Über das Menü eine beschriebene Wurzel anlegen und die aktuelle Session an die angezeigte Knoten-ID binden. Ein normaler Prompt untersucht den gebundenen Teilbaum; Vorschläge erscheinen in derselben Prüfung. Erneute Untersuchung am Teilbaum: die Session am betreffenden Knoten öffnen oder eine neue Session binden, ein Preset wählen und normal prompten. `Baum anzeigen (schreibgeschützt)` liest den aktuellen Kernstand unabhängig vom Lesestand eines laufenden Prompts. Die Minimalbedienung benötigt weder OpenChamber noch ein installiertes Panel-Paket.
 

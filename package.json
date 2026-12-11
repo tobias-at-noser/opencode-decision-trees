@@ -1,9 +1,14 @@
 {
   "name": "opencode-decision-trees",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
+  "type": "module",
   "license": "Apache-2.0",
-  "workspaces": ["plugin"],
+  "exports": {
+    ".": "./plugin/server.ts",
+    "./tui": "./plugin/tui.ts"
+  },
+  "files": ["core/", "plugin/"],
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -12,6 +17,9 @@
     "test:bun": "bun test tests/storage.test.ts tests/workflow.test.ts",
     "test:host:api": "node tests/host-test.mjs --api",
     "test:host:tui": "node tests/host-test.mjs"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
