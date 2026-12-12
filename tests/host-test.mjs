@@ -213,12 +213,13 @@ try {
     while (path) { const page = await api(path); all.push(...page.data); const cursor = page.data.length ? page.cursor?.next : null; if (!cursor) break; assert.ok(!cursors.has(cursor)); cursors.add(cursor); path = `/api/session/${id}/message?cursor=${encodeURIComponent(cursor)}` }
     return all
   }
+  const type = async text => {
+    tui.stdin.write(text)
+    await delay(100) // Keep Enter out of the terminal's paste detection window.
+  }
   const send = async text => {
     if (apiMode) return api(`/api/session/${id}/prompt`, 'POST', { text })
-    if (text) {
-      tui.stdin.write(text)
-      await delay(100) // Keep Enter out of the terminal's paste detection window.
-    }
+    if (text) await type(text)
     tui.stdin.write('\r')
   }
   // A PTY emits screen diffs. Match visible text rather than raw bytes or old dialogs.
@@ -301,9 +302,7 @@ try {
     const pathB = 'Host root / Pfad B / Gleich'
     const openReview = () => menu('Vorschlag prüfen', selectionTitle)
     const selectPath = async path => {
-      await send(path)
-      await waitText(path)
-      await enter('', confirmationTitle)
+      await enter(path, confirmationTitle)
     }
     let snapshot = core('snapshot')
     await openReview()

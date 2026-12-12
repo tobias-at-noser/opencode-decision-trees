@@ -92,6 +92,12 @@ Die Baum-ID ist im Pilot die Wurzel-ID. Es gibt höchstens einen verfügbaren Ba
 
 **Nachweis:** Mit OpenChamber-Gastproxy 2.10.0 und OpenCode 2.5.1 wurden die bestätigte Abfrage für gebundene und ungebundene Sessions sowie die Abweisung eines abweichenden Servers geprüft. Die interaktive Prüfung des installierten P3.2-Panels bleibt davon getrennt.
 
+### 4.3 Tastaturprüfung (P3.3)
+
+Im Terminal zeigt `/sessionbaum` → «Vorschlag prüfen und ggf. annehmen» offene und konflikthafte Vorschläge nach Knotentitel und Baumpfad, ohne Eingabe einer ID. Gleichlautende Einträge werden nummeriert; Status und Änderungsarten stehen in der Beschreibung. Ein fehlender oder vorläufiger Anker wird erklärt. Erst die ausdrückliche Bestätigung «Annehmen» ändert den angenommenen Baum. Nach einem Konflikt muss eine neue Vorschau separat bestätigt werden.
+
+`npm run test:host:tui` prüft den Einstieg im echten OpenCode-Terminal mit einem isolierten Testbaum: gleichnamige Knoten in verschiedenen Pfaden, Abbruch bei Auswahl und Vorschau sowie einen Konflikt ohne Teilannahme mit erneuter Bestätigung. Die Panel-Prüfung mit Diff, Zurückstellen und Fortsetzen ist davon getrennt.
+
 ## 5. Verworfene Alternativen
 
 | Bereich | Nicht gewählt und warum |
