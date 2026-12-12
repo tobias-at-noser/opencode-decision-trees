@@ -2,8 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { Plugin } from '@opencode/plugin'
 import { openWorkspace } from '../core/workspace.ts'
 import type { WorkspaceProject } from '../core/workspace.ts'
-import { NativeMapRpc, TreeRpc } from './rpc.ts'
+import { NativeReviewRpc, TreeRpc } from './rpc.ts'
 import type { TreeAction, TreeResult } from './rpc.ts'
+import { reviewConflicts, reviewPreview } from './review.ts'
+import type { ReviewPreview } from './review.ts'
+import type { Preview } from '../core/types.ts'
+
+type NativeReceipt = { status: 'accepted' | 'conflict'; proposalId: string; revision: number | null; conflicts: ReturnType<typeof reviewConflicts>; nextPreview: ReviewPreview | null; blocked: string | null }
+const invisibleChange = (preview: Preview) => preview.changes.some(change => !change.before && !change.after)
+const invisibleReason = 'Zwischenzeitlich erstellte und wieder entfernte Knoten können nicht vollständig angezeigt werden; Vorschlag überarbeiten.'
 
 const readTool = 'session_tree_read'
 const proposeTool = 'session_tree_propose'
@@ -146,11 +153,26 @@ export default Plugin.define({
       const result = handler(input)
       return { data: JSON.stringify((result instanceof Promise ? await result : result) ?? null) }
     } })
-    const nativeMap = await ctx.rpc.register(NativeMapRpc, {
+    const issued = new Map<string, string>()
+    const receipts = new Map<string, NativeReceipt>()
+    const tree = (snapshot: WorkspaceProject) => snapshot.nodes.find(node => node.parentId === null)?.id ?? null
+    const reviewRequest = (input: unknown, key: 'proposalId' | 'previewId') => {
+      const data = object(input), treeId = string(data.treeId), value = string(data[key])
+      if (!treeId || !value || Object.keys(data).length !== 2) throw new Error('Ungültige Review-Daten.')
+      return { treeId, value }
+    }
+    const blockedReason = (error: unknown) => {
+      if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code || error.cause) throw error
+      return error.message
+    }
+    const acceptanceBlocker = (proposalId: string) => {
+      try { workspace.checkAcceptancePlan(proposalId); return null } catch (error) { return blockedReason(error) }
+    }
+    const nativeReview = await ctx.rpc.register(NativeReviewRpc, {
       challenge: async input => {
         const { nonce } = input as { nonce: string }
         if (typeof nonce !== 'string' || nonce.length !== 64 || /[^0-9a-f]/.test(nonce)) throw new Error('Ungültiger Prüfwert.')
-        await nativeMap.events.emit('confirmed', { nonce })
+        await nativeReview.events.emit('confirmed', { nonce })
         return {}
       },
       map: async input => {
@@ -158,12 +180,64 @@ export default Plugin.define({
         if (sessionId !== null && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 512 || [...sessionId].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) throw new Error('Ungültige Session-ID.')
         const snapshot = workspace.project()
         const binding = sessionId === null ? undefined : snapshot.sessions.find(session => session.sessionId === sessionId)
+        const nodes = mapNodes(snapshot)
+        const parents = new Map(nodes.map(node => [node.id, node.parentId]))
         return {
           revision: snapshot.revision,
-          nodes: mapNodes(snapshot),
-          proposals: snapshot.proposals.flatMap(({ id, anchorId, status, provisional }) => status === 'open' || status === 'conflict' ? [{ id, anchorId, status, provisional }] : []),
+          treeId: tree(snapshot),
+          nodes,
+          proposals: snapshot.proposals.flatMap(({ id, anchorId, status, provisional, operations, anchorUnavailable }) => {
+            if (status !== 'open' && status !== 'conflict') return []
+            const affected = new Set<string>()
+            for (const op of operations) {
+              affected.add(op.id)
+              if (op.kind === 'create' || op.kind === 'move') affected.add(op.parentId)
+              if (op.kind === 'move' || op.kind === 'prune') {
+                const parent = parents.get(op.id)
+                if (parent) affected.add(parent)
+              }
+            }
+            return [{ id, anchorId, status, provisional, anchorUnavailable, affectedIds:[...affected] }]
+          }),
           binding: binding ? { nodeId: binding.nodeId } : null,
         }
+      },
+      preview: async input => {
+        const { treeId, value: proposalId } = reviewRequest(input, 'proposalId')
+        const result = workspace.reviewSnapshot(() => {
+          const snapshot = workspace.project()
+          if (tree(snapshot) !== treeId) throw new Error('Baum stimmt nicht überein.')
+          if (!snapshot.proposals.some(p => p.id === proposalId && (p.status === 'open' || p.status === 'conflict'))) throw new Error('Vorschlag nicht offen.')
+          try {
+            const preview = workspace.preview(proposalId)
+            if (invisibleChange(preview)) return { status: 'blocked' as const, preview: null, reason: invisibleReason }
+            const reason = acceptanceBlocker(proposalId)
+            const projected = reviewPreview(preview, snapshot, workspace.definitions())
+            return reason ? { status:'blocked' as const, preview:projected, reason } : { status:'ready' as const, preview:projected, reason:null }
+          }
+          catch (error) {
+            return { status: 'blocked' as const, preview: null, reason: blockedReason(error) }
+          }
+        })
+        if (result.status === 'ready') issued.set(result.preview.id, treeId)
+        return result
+      },
+      accept: async input => {
+        const { treeId, value: previewId } = reviewRequest(input, 'previewId')
+        if (issued.get(previewId) !== treeId) throw new Error('Keine native Vorschau für diesen Baum.')
+        const result = workspace.reviewSnapshot(() => {
+          const snapshot = workspace.project()
+          if (tree(snapshot) !== treeId) throw new Error('Baum stimmt nicht überein.')
+          if (receipts.has(previewId)) return receipts.get(previewId)!
+          const acceptance = workspace.accept(previewId)
+          if (acceptance.status === 'accepted') return { status: 'accepted' as const, proposalId: acceptance.proposalId, revision: acceptance.revision, conflicts: [], nextPreview: null, blocked: null }
+          const hidden = acceptance.nextPreview && invisibleChange(acceptance.nextPreview)
+          const blocked = hidden ? invisibleReason : acceptance.nextPreview ? acceptanceBlocker(acceptance.proposalId) : acceptance.blocked
+          return { status: 'conflict' as const, proposalId: acceptance.proposalId, revision: null, conflicts: reviewConflicts(acceptance.conflicts), nextPreview: acceptance.nextPreview && !blocked ? reviewPreview(acceptance.nextPreview, snapshot, workspace.definitions()) : null, blocked }
+        })
+        if (result.nextPreview?.id) issued.set(result.nextPreview.id, treeId)
+        receipts.set(previewId, result)
+        return result
       },
     })
     return () => workspace.close()

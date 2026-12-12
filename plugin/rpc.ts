@@ -50,10 +50,28 @@ const mapNode = {
   required: ['id', 'parentId', 'title', 'status', 'provisional'],
   additionalProperties: false,
 } as const
+const stringSchema = { type: 'string' } as const
+const nullableString = { type: ['string', 'null'] } as const
+const ids = { type: 'array', items: stringSchema } as const
+const reviewNode = {
+  type: ['object', 'null'], properties: { id: stringSchema, title: stringSchema, body: stringSchema, status: stringSchema, typeId: nullableString, typeLabel: nullableString, parentId: nullableString, parentTitle: nullableString },
+  required: ['id', 'title', 'body', 'status', 'typeId', 'typeLabel', 'parentId', 'parentTitle'], additionalProperties: false,
+} as const
+const change = { type: 'object', properties: { id: stringSchema, before: reviewNode, after: reviewNode }, required: ['id', 'before', 'after'], additionalProperties: false } as const
+const impact = {
+  type: 'object', properties: { nodeId: stringSchema, children: ids, provisionalNodes: ids, sourceCount: { type: 'number' }, sessions: ids, proposals: ids, preparedExports: ids },
+  required: ['nodeId', 'children', 'provisionalNodes', 'sourceCount', 'sessions', 'proposals', 'preparedExports'], additionalProperties: false,
+} as const
+const reviewProperties = { id: stringSchema, proposalId: stringSchema, changes: { type: 'array', items: change }, impacts: { type: 'array', items: impact } } as const
+const reviewRequired = ['id', 'proposalId', 'changes', 'impacts'] as const
+const nullableReview = { type: ['object', 'null'], properties: reviewProperties, required: reviewRequired, additionalProperties: false } as const
+const previewOutput = { type: 'object', properties: { status: { type: 'string', enum: ['ready', 'blocked'] }, preview: nullableReview, reason: nullableString }, required: ['status', 'preview', 'reason'], additionalProperties: false } as const
+const conflict = { type: 'object', properties: { kind: stringSchema, nodeId: nullableString, proposalId: nullableString }, required: ['kind', 'nodeId', 'proposalId'], additionalProperties: false } as const
+const reviewInput = (key: 'proposalId' | 'previewId') => ({ type: 'object', properties: { treeId: { type: 'string', minLength: 1 }, [key]: { type: 'string', minLength: 1 } }, required: ['treeId', key], additionalProperties: false } as const)
 
-// Read-only tree map protocol, separate from the TUI's action transport.
-export const NativeMapRpc = Rpc.define({
-  id: 'session-tree-native-map',
+// Native review protocol, separate from the TUI's unchanged action transport.
+export const NativeReviewRpc = Rpc.define({
+  id: 'sessionbaum-native-review',
   methods: {
     challenge: { input: confirmation, output: empty },
     map: {
@@ -65,17 +83,27 @@ export const NativeMapRpc = Rpc.define({
         type: 'object',
         properties: {
           revision: { type: 'number' },
+          treeId: nullableString,
           nodes: { type: 'array', items: mapNode },
           proposals: { type: 'array', items: {
             type: 'object',
-            properties: { id: { type: 'string' }, anchorId: { type: 'string' }, status: { type: 'string', enum: ['open', 'conflict'] }, provisional: { type: 'boolean' } },
-            required: ['id', 'anchorId', 'status', 'provisional'], additionalProperties: false,
+            properties: { id: { type: 'string' }, anchorId: { type: 'string' }, status: { type: 'string', enum: ['open', 'conflict'] }, provisional: { type: 'boolean' }, affectedIds: ids, anchorUnavailable: { type: 'boolean' } },
+            required: ['id', 'anchorId', 'status', 'provisional', 'affectedIds', 'anchorUnavailable'], additionalProperties: false,
           } },
           binding: {
             type: ['object', 'null'], properties: { nodeId: { type: 'string' } }, required: ['nodeId'], additionalProperties: false,
           },
         },
-        required: ['revision', 'nodes', 'proposals', 'binding'], additionalProperties: false,
+        required: ['revision', 'treeId', 'nodes', 'proposals', 'binding'], additionalProperties: false,
+      },
+    },
+    preview: { input: reviewInput('proposalId'), output: previewOutput },
+    accept: {
+      input: reviewInput('previewId'), output: {
+        type: 'object', properties: {
+          status: { type: 'string', enum: ['accepted', 'conflict'] }, proposalId: stringSchema, revision: { type: ['number', 'null'] },
+          conflicts: { type: 'array', items: conflict }, nextPreview: nullableReview, blocked: nullableString,
+        }, required: ['status', 'proposalId', 'revision', 'conflicts', 'nextPreview', 'blocked'], additionalProperties: false,
       },
     },
   },
