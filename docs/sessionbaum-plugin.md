@@ -1,4 +1,4 @@
-# Session-Tree Plugin
+# Sessionbaum: Plugin-Entwurf
 
 Eigenständiges OpenCode-Plugin zur Untersuchung und Prüfung eines Inhaltsbaums. Der Workspace hält Baum und Prüfstand; OpenCode verwaltet die Session-Verläufe. OpenChamber und AI-Container sind keine Laufzeitvoraussetzungen. Stand: **Entwurfsprüfung**, keine Implementierungs- oder Laufzeitabnahme.
 
@@ -64,7 +64,7 @@ Vor dem Ausbau parallel nur einen dünnen, wiederverwendbaren Kern-Durchstich mi
 
 ### 4.1 Phase 3.1: Shared-Service-Pilot für die Baumprojektion
 
-**Pilotprofil:** Eine lokale OpenChamber-Instanz nutzt den registrierten Shared OpenCode Service, der das Session-Tree-Plugin für den Test-Worktree bereits geladen hat. Die Extension setzt dieses Profil für den Piloten voraus; sie schaltet OpenChamber nicht um. Der OpenChamber-Gastproxy bleibt unverändert: Er erlaubt den Ereignisstream, aber keine Plugin-RPC-Aufrufe. Der Plugin-RPC läuft getrennt davon über den offiziell unterstützten OpenCode-Client. Das Panel erhält weder Zugangsdaten noch direkten SQLite-Zugriff.
+**Pilotprofil:** Eine lokale OpenChamber-Instanz nutzt den registrierten Shared OpenCode Service, der Sessionbaum für den Test-Worktree bereits geladen hat. Die Extension setzt dieses Profil für den Piloten voraus; sie schaltet OpenChamber nicht um. Der OpenChamber-Gastproxy bleibt unverändert: Er erlaubt den Ereignisstream, aber keine Plugin-RPC-Aufrufe. Der Plugin-RPC läuft getrennt davon über den offiziell unterstützten OpenCode-Client. Das Panel erhält weder Zugangsdaten noch direkten SQLite-Zugriff.
 
 **Automatische Zuordnung:** Der Adapter findet den registrierten Dienst in seiner Laufzeitumgebung über `Service.discover()`. Das liefert einen Kandidaten, keine Liste laufender Server und keinen Nachweis, dass OpenChamber denselben nutzt. Fehlt ein Kandidat, wird kein Dienst gestartet. Weitere Kandidaten dürfen später ausschliesslich aus expliziter Betreiberkonfiguration stammen; keine Portsuche und kein Zugriff auf interne Hostdateien oder Host-Zugangsdaten.
 
@@ -80,7 +80,7 @@ Schnittstellen: [OpenChamber-Gastproxy](https://github.com/openchamber/openchamb
 
 ### 4.2 Schreibgeschützte Baumkarte (P3.2)
 
-**Lokale Einrichtung:** In dem Workspace bzw. Worktree, dessen Baum angezeigt werden soll, das Plugin aus diesem Checkout [laden](phase-2.md#opencode-lokal-laden). Unter Settings → Extensions `~/openchamber-extensions/session-tree-native-map` hinzufügen, Service und OpenCode-Zugriff freigeben, dann **Session Tree – Baumkarte** in der Seitenleiste öffnen. Die Baumkarte benötigt das Shared-Service-Profil.
+**Lokale Einrichtung:** In dem Workspace bzw. Worktree, dessen Baum angezeigt werden soll, Sessionbaum aus diesem Checkout [laden](phase-2.md#opencode-lokal-laden). Unter Settings → Extensions `~/openchamber-extensions/session-tree-native-map` hinzufügen, Service und OpenCode-Zugriff freigeben, dann die Baumkarte in der Seitenleiste öffnen. In der separat verwalteten Pilot-Extension trägt sie noch den Titel «Session Tree – Baumkarte». Die Baumkarte benötigt das Shared-Service-Profil.
 
 Die Baum-ID ist im Pilot die Wurzel-ID. Es gibt höchstens einen verfügbaren Baum pro Workspace-Verzeichnis; ungebundene Chats öffnen ihn ausdrücklich, ohne sich anzubinden. Gebundene Chats steigen beim gebundenen Knoten ein. Die Karte hält die Auswahl bei manueller Aktualisierung anhand der Knoten-ID; entfällt der Knoten, fällt sie auf den nächsten noch vorhandenen Vorfahren oder die Wurzel zurück. Der Filter für offene Arbeit zeigt offene und vorläufige Knoten sowie Anker offener oder konflikthafter Vorschläge mit ihren Vorfahren. Suche und Filter verändern weder den Baum noch die Bindung.
 
