@@ -61,6 +61,18 @@ try {
   }
   else if (action === 'edit') result = w.saveEdit(args[0], { title: 'Sample', body: 'BETA', typeId: 'builtin.result' })
   else if (action === 'edit-root') result = w.saveEdit(args[0], { title: 'Host root', body: 'Root description (parallel)' })
+  else if (action === 'preview') result = w.preview(args[0])
+  else if (action === 'native-proxy') {
+    const run = w.beginRun('setup', { messageIds: ['synthetic-setup'] })
+    assert.ok(run)
+    result = w.propose(run, { operations: [{ kind: 'create', parentId: args[0], title: 'Proxy review fixture', body: 'proxy fixture body', typeId: 'builtin.result' }], sources: [{ sessionId: 'setup', messageIds: ['synthetic-setup'] }] })
+  }
+  else if (action === 'native-conflict') {
+    const run = w.beginRun('setup', { messageIds: ['synthetic-setup'] })
+    assert.ok(run)
+    result = w.propose(run, { operations: [{ kind: 'edit', id: args[0], title: 'Reviewed child', body: 'reviewed body', typeId: 'builtin.result' }], sources: [{ sessionId: 'setup', messageIds: ['synthetic-setup'] }] })
+  }
+  else if (action === 'native-edit') result = w.saveEdit(args[0], { title: 'Concurrent child', body: 'concurrent body', typeId: 'builtin.result' })
   else if (action === 'project') result = w.project()
   else throw Error('unknown action')
   console.log(JSON.stringify(result ?? null))

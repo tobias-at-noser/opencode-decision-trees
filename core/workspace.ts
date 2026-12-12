@@ -88,6 +88,8 @@ export function openWorkspace(directory: string, { definitions }: { definitions?
   return {
     path: db.path,
     close: db.close,
+    // Keep native review planning, tree identity and label snapshots in one transaction.
+    reviewSnapshot<T>(fn: () => T): T { return db.write(fn) },
     definitions: () => ({ types: structuredClone([...defs.types.values()]), presets: structuredClone([...defs.presets.values()]), issues: structuredClone(defs.issues) }),
     createRoot({ title, body }: { title: string; body: string }) {
       check(text(title) && text(body), 'Wurzel benötigt Titel und Beschreibung.')
@@ -162,6 +164,7 @@ export function openWorkspace(directory: string, { definitions }: { definitions?
       })
     },
     preview(proposalId: string) { return db.write(() => writePreview(getOpen(proposalId), nodes())) },
+    checkAcceptancePlan(proposalId: string) { db.read(() => makePlan(nodes(), getOpen(proposalId))) },
     accept(previewId: string) {
       return db.write(() => {
         const receipt = db.get('acceptance', previewId)
