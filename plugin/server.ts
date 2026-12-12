@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { Plugin } from '@opencode/plugin'
 import { openWorkspace } from '../core/workspace.ts'
-import { PilotRpc, TreeRpc } from './rpc.ts'
+import type { WorkspaceProject } from '../core/workspace.ts'
+import { NativeMapRpc, TreeRpc } from './rpc.ts'
 import type { TreeAction, TreeResult } from './rpc.ts'
 
 const readTool = 'session_tree_read'
@@ -11,6 +12,11 @@ const ticketField = { type: 'string' }
 const readSchema = { type: 'object', properties: { nodeId: { type: 'string' }, ticket: ticketField }, required: ['nodeId', 'ticket'], additionalProperties: false }
 const proposeSchema = { type: 'object', properties: { operations: { type: 'array', items: { type: 'object', properties: { kind: { type: 'string', enum: ['create', 'edit', 'move', 'prune'] }, id: { type: 'string' }, parentId: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' }, typeId: { type: ['string', 'null'] } }, required: ['kind'], additionalProperties: false } }, ticket: ticketField }, required: ['operations', 'ticket'], additionalProperties: false }
 const isTreePart = (part: { type: string; name?: string }) => (part.type === 'tool-call' || part.type === 'tool-result') && (part.name === readTool || part.name === proposeTool)
+
+const mapNodes = ({ nodes, provisionalNodes }: WorkspaceProject) => {
+  const select = ({ id, parentId, title, status }: WorkspaceProject['nodes'][number], provisional: boolean) => ({ id, parentId, title, status, provisional })
+  return [...nodes.map(node => select(node, false)), ...provisionalNodes.map(node => select(node, true))]
+}
 
 type Run = NonNullable<ReturnType<ReturnType<typeof openWorkspace>['beginRun']>>
 type AdmittedRun = { sessionID: string; promptID: string; run?: Run | null; messageIds?: string[] }
@@ -140,17 +146,24 @@ export default Plugin.define({
       const result = handler(input)
       return { data: JSON.stringify((result instanceof Promise ? await result : result) ?? null) }
     } })
-    const pilot = await ctx.rpc.register(PilotRpc, {
+    const nativeMap = await ctx.rpc.register(NativeMapRpc, {
       challenge: async input => {
         const { nonce } = input as { nonce: string }
         if (typeof nonce !== 'string' || nonce.length !== 64 || /[^0-9a-f]/.test(nonce)) throw new Error('Ungültiger Prüfwert.')
-        await pilot.events.emit('confirmed', { nonce })
+        await nativeMap.events.emit('confirmed', { nonce })
         return {}
       },
-      projection: async () => {
-        const { revision, nodes, provisionalNodes } = workspace.project()
-        const select = (node: typeof nodes[number], provisional: boolean) => ({ id: node.id, parentId: node.parentId, title: node.title, status: node.status, provisional })
-        return { revision, nodes: [...nodes.map(node => select(node, false)), ...provisionalNodes.map(node => select(node, true))] }
+      map: async input => {
+        const { sessionId } = object(input)
+        if (sessionId !== null && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 512 || [...sessionId].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) throw new Error('Ungültige Session-ID.')
+        const snapshot = workspace.project()
+        const binding = sessionId === null ? undefined : snapshot.sessions.find(session => session.sessionId === sessionId)
+        return {
+          revision: snapshot.revision,
+          nodes: mapNodes(snapshot),
+          proposals: snapshot.proposals.flatMap(({ id, anchorId, status, provisional }) => status === 'open' || status === 'conflict' ? [{ id, anchorId, status, provisional }] : []),
+          binding: binding ? { nodeId: binding.nodeId } : null,
+        }
       },
     })
     return () => workspace.close()
