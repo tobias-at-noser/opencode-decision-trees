@@ -5,6 +5,7 @@ import type { TreeCall, TreeInput, TreeInvoke, TreeResult } from './rpc.ts'
 type Project = TreeResult<'project'>
 // A rebase preview may come from persisted data, whose ID is a plain string.
 type Preview = { id: string }
+const productName = 'Sessionbaum'
 
 // Render untrusted tree data as plain text, including escaping terminal controls.
 const safe = (value: unknown) => String(value ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
@@ -44,7 +45,7 @@ export default Plugin.define({
     const show = (title: string, data: unknown) => dialog.alert({ title, message: safe(JSON.stringify(data, null, 2)) })
     async function run() {
       try {
-        const action = await dialog.select({ title: 'Session-Baum', options: [
+        const action = await dialog.select({ title: productName, options: [
           ['project', 'Baum anzeigen (schreibgeschützt)'], ['root', 'Wurzel anlegen'], ['bind', 'Aktuelle Session an Knoten binden'],
           ['sessions', 'Arbeitssessions eines Knotens anzeigen'], ['preset', 'Preset für aktuelle Session wählen'],
           ['review', 'Vorschlag prüfen und ggf. annehmen'], ['reject', 'Vorschlag ablehnen'], ['revise', 'Vorschlag ändern'],
@@ -115,8 +116,8 @@ export default Plugin.define({
             : await invoke('consolidate', { proposalIds: ids.split(',').map(s => s.trim()).filter(Boolean), operations })
           return await show('Ergebnis', result)
         }
-      } catch (error) { await dialog.alert({ title: 'Session-Baum · Fehler', message: safe((error as { message?: unknown } | null | undefined)?.message ?? error) }) }
+      } catch (error) { await dialog.alert({ title: `${productName} · Fehler`, message: safe((error as { message?: unknown } | null | undefined)?.message ?? error) }) }
     }
-    context.keymap.layer(() => ({ mode: 'global', commands: [{ id: 'session-tree.menu', title: 'Session-Baum', palette: true, slash: { name: 'sessionbaum' }, run }] }))
+    context.keymap.layer(() => ({ mode: 'global', commands: [{ id: 'session-tree.menu', title: productName, palette: true, slash: { name: 'sessionbaum' }, run }] }))
   },
 })

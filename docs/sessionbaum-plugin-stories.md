@@ -1,4 +1,4 @@
-# Session-Tree Plugin: Umsetzungsbacklog
+# Sessionbaum: Umsetzungsbacklog
 
 Markdown-Export aus TaskFibre. Backlog: `local:96f19929-b92e-4ac4-a881-9d641702bae4`. Fachliche Quelle: `local:321a3a88-f6d1-42c8-8fb0-f549211c9c64` und seine Dokumente. Die Stories ergänzen prüfbare Liefergegenstände, ersetzen das Konzept nicht.
 

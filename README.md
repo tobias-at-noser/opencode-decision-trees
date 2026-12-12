@@ -1,12 +1,12 @@
-# OpenCode Decision Trees
+# Sessionbaum
 
-**Session Tree** ist ein OpenCode-Plugin, mit dem du ein Thema als Baum untersuchst. Du bindest eine OpenCode-Session an einen Knoten und lässt den gewählten Teilbaum mit einem Preset untersuchen. Modellvorschläge bleiben offen, bis du sie prüfst und ausdrücklich annimmst. Ausgewählte Inhalte kannst du als Markdown ausgeben.
+**Sessionbaum** ist ein OpenCode-Plugin, mit dem du ein Thema als Baum untersuchst. Du bindest eine OpenCode-Session an einen Knoten und lässt den gewählten Teilbaum mit einem Preset untersuchen. Modellvorschläge bleiben offen, bis du sie prüfst und ausdrücklich annimmst. Ausgewählte Inhalte kannst du als Markdown ausgeben.
 
 ## Direkt aus GitHub installieren
 
 Voraussetzungen: **OpenCode v2.5.1** und Git. OpenCode installiert das Plugin direkt aus dem [GitHub-Repository](https://github.com/tobias-at-noser/opencode-decision-trees). Du musst weder das Repository manuell klonen noch npm, einen Build oder OpenChamber einrichten.
 
-1. Ergänze in der `opencode.json` des Ziel-Workspace den folgenden Eintrag. Behalte andere Plugin-Einträge bei. Falls du Session Tree bereits über einen lokalen Pfad zu `plugin/` eingebunden hast, ersetze diesen Eintrag:
+1. Ergänze in der `opencode.json` des Ziel-Workspace den folgenden Eintrag. Behalte andere Plugin-Einträge bei. Falls du Sessionbaum bereits über einen lokalen Pfad zu `plugin/` eingebunden hast, ersetze diesen Eintrag:
 
    ```json
    {
@@ -42,6 +42,6 @@ Wenn du einen lokalen Entwicklungsstand in OpenCode ausprobieren willst, verwend
 - [`core/`](core/): Baum, Vorschläge, Prüfung, SQLite-Speicher und Markdown-Export.
 - [`plugin/`](plugin/): OpenCode-Serveradapter, RPC und Terminaloberfläche.
 - [`tests/`](tests/): Integrations- und Host-Tests.
-- [`docs/`](docs/): [Funktionsentwurf](docs/session-tree-plugin.md), [Umsetzungsstand und Hostnachweis](docs/phase-2.md) und [CI/CD](docs/ci-cd.md).
+- [`docs/`](docs/): [Funktionsentwurf](docs/sessionbaum-plugin.md), [Umsetzungsstand und Hostnachweis](docs/phase-2.md) und [CI/CD](docs/ci-cd.md).
 
 Lizenz: [Apache 2.0](LICENSE).

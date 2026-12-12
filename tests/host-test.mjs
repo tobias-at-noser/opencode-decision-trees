@@ -234,8 +234,9 @@ try {
   }
   const openMenu = async () => {
     tui.stdin.write('/sessionbaum')
-    await waitText('Session-Baum') // Wait for the plugin command in autocomplete.
+    await waitText('Sessionbaum') // Wait for the plugin command in autocomplete.
     await enter('', 'Baum anzeigen')
+    await waitText('Sessionbaum') // The open menu uses the same display name.
   }
   const menu = async (action, next) => {
     await openMenu()
