@@ -44,27 +44,38 @@ export const TreeRpc = Rpc.define({
 const nonce = { type: 'string', minLength: 64, maxLength: 64 } as const
 const empty = { type: 'object', properties: {}, required: [], additionalProperties: false } as const
 const confirmation = { type: 'object', properties: { nonce }, required: ['nonce'], additionalProperties: false } as const
+const mapNode = {
+  type: 'object',
+  properties: { id: { type: 'string' }, parentId: { type: ['string', 'null'] }, title: { type: 'string' }, status: { type: 'string' }, provisional: { type: 'boolean' } },
+  required: ['id', 'parentId', 'title', 'status', 'provisional'],
+  additionalProperties: false,
+} as const
 
-// Read-only pilot protocol, separate from the TUI's action transport.
-export const PilotRpc = Rpc.define({
-  id: 'session-tree-pilot',
+// Read-only tree map protocol, separate from the TUI's action transport.
+export const NativeMapRpc = Rpc.define({
+  id: 'session-tree-native-map',
   methods: {
     challenge: { input: confirmation, output: empty },
-    projection: {
-      input: empty,
+    map: {
+      input: {
+        type: 'object', properties: { sessionId: { type: ['string', 'null'], minLength: 1, maxLength: 512 } },
+        required: ['sessionId'], additionalProperties: false,
+      },
       output: {
         type: 'object',
         properties: {
           revision: { type: 'number' },
-          nodes: { type: 'array', items: {
+          nodes: { type: 'array', items: mapNode },
+          proposals: { type: 'array', items: {
             type: 'object',
-            properties: { id: { type: 'string' }, parentId: { type: ['string', 'null'] }, title: { type: 'string' }, status: { type: 'string' }, provisional: { type: 'boolean' } },
-            required: ['id', 'parentId', 'title', 'status', 'provisional'],
-            additionalProperties: false,
+            properties: { id: { type: 'string' }, anchorId: { type: 'string' }, status: { type: 'string', enum: ['open', 'conflict'] }, provisional: { type: 'boolean' } },
+            required: ['id', 'anchorId', 'status', 'provisional'], additionalProperties: false,
           } },
+          binding: {
+            type: ['object', 'null'], properties: { nodeId: { type: 'string' } }, required: ['nodeId'], additionalProperties: false,
+          },
         },
-        required: ['revision', 'nodes'],
-        additionalProperties: false,
+        required: ['revision', 'nodes', 'proposals', 'binding'], additionalProperties: false,
       },
     },
   },

@@ -122,8 +122,8 @@ async function stopTui() {
   await Promise.race([new Promise(resolve => tui.once('exit', resolve)), delay(2000)])
   if (tui.exitCode === null) tui.kill('SIGKILL')
 }
-async function checkPilot(finalProject) {
-  const type = 'rpc.session-tree-pilot.confirmed'
+async function checkNativeMap(finalProject) {
+  const type = 'rpc.session-tree-native-map.confirmed'
   const controller = new AbortController()
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
   const auth = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`
@@ -147,7 +147,7 @@ async function checkPilot(finalProject) {
       }
     }
   }
-  const rpc = (method, input) => api(`/api/rpc/session-tree-pilot/${method}?${new URLSearchParams({ 'location[directory]': workspace })}`, 'POST', { input })
+  const rpc = (method, input) => api(`/api/rpc/session-tree-native-map/${method}?${new URLSearchParams({ 'location[directory]': workspace })}`, 'POST', { input })
   try {
     await eventOfType('server.connected')
     const nonce = randomBytes(32).toString('hex')
@@ -156,22 +156,25 @@ async function checkPilot(finalProject) {
     const event = await eventOfType(type)
     assert.equal(event.location.directory, workspace)
     assert.deepEqual(event.data, { nonce })
-    const projection = (await rpc('projection', {})).output
-    assert.equal(projection.revision, finalProject.revision)
     const expected = [...finalProject.nodes.map(n => ({ ...n, provisional: false })), ...finalProject.provisionalNodes]
       .map(({ id, parentId, title, status, provisional }) => ({ id, parentId, title, status, provisional }))
-    assert.deepEqual(projection.nodes, expected)
-    assert.deepEqual(core('project'), finalProject, 'pilot changed the workspace')
+    const map = { revision: finalProject.revision, nodes: expected, proposals: finalProject.proposals
+      .filter(({ status }) => status === 'open' || status === 'conflict')
+      .map(({ id, anchorId, status, provisional }) => ({ id, anchorId, status, provisional })), binding: null }
+    await assert.rejects(rpc('map', {}), /400/)
+    assert.deepEqual((await rpc('map', { sessionId: null })).output, map)
+    assert.deepEqual((await rpc('map', { sessionId: 'setup' })).output, { ...map, binding: { nodeId: fixture.rootId } })
+    assert.deepEqual(core('project'), finalProject, 'map changed the workspace')
   } finally { controller.abort(); reader.releaseLock() }
 }
 // Optional local integration with the installed OpenChamber backend and extension.
-async function checkPilotProxy(finalProject) {
+async function checkNativeMapProxy(finalProject) {
   const proxyModule = process.env.SESSION_TREE_GUEST_PROXY_MODULE
-  const bridgeModule = process.env.SESSION_TREE_GUEST_BRIDGE_MODULE
-  if (!proxyModule && !bridgeModule) return
-  assert.ok(proxyModule && bridgeModule, 'Pass both pilot integration modules')
+  const mapBridgeModule = process.env.SESSION_TREE_GUEST_MAP_BRIDGE_MODULE
+  if (!proxyModule && !mapBridgeModule) return
+  assert.ok(proxyModule && mapBridgeModule, 'Pass the installed proxy and the tree map bridge')
   const { createGuestOpenCodeProvider } = await import(pathToFileURL(proxyModule))
-  const { readVerifiedProjection } = await import(pathToFileURL(bridgeModule))
+  const { readVerifiedProjection: read } = await import(pathToFileURL(mapBridgeModule))
   let target = base
   const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }
   const token = randomBytes(32).toString('hex')
@@ -186,14 +189,16 @@ async function checkPilotProxy(finalProject) {
     getOpenCodeAuthHeaders: () => headers,
   })
   try {
-    const { OPENCHAMBER_OPENCODE_URL: proxy } = await provider.environmentFor({ guestId: 'session-tree-pilot-test', token })
+    const { OPENCHAMBER_OPENCODE_URL: proxy } = await provider.environmentFor({ guestId: 'session-tree-native-map-test', token })
     const request = { directory: workspace, proxy, token, discover: async () => ({ url: base, headers }) }
-    const data = await readVerifiedProjection(request)
+    const data = await read({ ...request, sessionId: 'setup' })
     assert.equal(data.revision, finalProject.revision)
     assert.ok(data.nodes.some(n => n.id === fixture.rootId))
+    assert.deepEqual(data.binding, { nodeId: fixture.rootId })
+    assert.equal((await read({ ...request, sessionId: 'unbound' })).binding, null)
     target = `http://127.0.0.1:${other.address().port}`
-    await assert.rejects(readVerifiedProjection({ ...request, timeout: 700 }))
-    console.log('PASS installed OpenChamber guest proxy + real OpenCode pilot: verified read and wrong-server rejection')
+    await assert.rejects(read({ ...request, timeout: 700 }))
+    console.log('PASS installed OpenChamber guest proxy + real OpenCode tree map: verified read and wrong-server rejection')
   } finally {
     await provider.stop()
     other.closeAllConnections()
@@ -317,8 +322,8 @@ try {
   assert.ok(!finalProject.proposals.some(p => p.operations.some(o => o.title === 'Outside proposal')))
   const subtree = finalProject.proposals.find(p => p.operations.some(o => o.title === 'Subtree proposal'))
   assert.ok(subtree); assert.equal(subtree.sessionId, secondId); assert.equal(subtree.anchorId, fixture.nodeId); assert.equal(subtree.status, 'open')
-  await checkPilot(finalProject)
-  await checkPilotProxy(finalProject)
+  await checkNativeMap(finalProject)
+  await checkNativeMapProxy(finalProject)
   if (!apiMode) {
     await menu('Markdown einmalig ausgeben', 'Knoten-IDs')
     await enter(fixture.rootId, 'Ausgabevorschau')
@@ -328,7 +333,7 @@ try {
     assert.deepEqual(await messages(), restartedMessages, 'TUI operations rewrote the session transcript')
     await send('')
   }
-  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and read-only pilot RPC/SSE (API)${apiMode ? '' : '; TUI root, preset binding, projection, conflict/reconfirmation and Markdown dialog without model calls'}`)
+  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and read-only tree map RPC/SSE${apiMode ? '' : '; TUI root, preset binding, projection, conflict/reconfirmation and Markdown dialog without model calls'}`)
 } finally {
   if (keep) { await writeFile(join(root, 'requests.json'), JSON.stringify(requests, null, 2)); await writeFile(join(root, 'server.log'), serverLog); await writeFile(join(root, 'tui.log'), tuiLog); console.error(`Artifacts: ${root}`) }
   await stopTui()
