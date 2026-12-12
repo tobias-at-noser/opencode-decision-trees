@@ -61,7 +61,10 @@ export default Plugin.define({
     const dialog = context.ui.dialog
     const invoke: TreeInvoke = async <A extends TreeCall>(...args: A): Promise<TreeResult<A[0]>> => {
       const [action, data] = args
-      return JSON.parse(((await context.client.rpc(TreeRpc).invoke({ action, data: JSON.stringify(data) })) as { data: string }).data) as TreeResult<A[0]>
+      // A shared server can have a different default directory than this TUI.
+      const location = context.location ?? context.data.location.default()
+      const result = await context.client.rpc(TreeRpc).invoke({ action, data: JSON.stringify(data) }, { location }) as { data: string }
+      return JSON.parse(result.data) as TreeResult<A[0]>
     }
     const prompt = async (title: string, description = '') => dialog.prompt({ title, description })
     const session = () => {

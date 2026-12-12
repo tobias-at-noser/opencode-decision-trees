@@ -111,7 +111,8 @@ async function api(path, method = 'GET', data) {
 }
 async function startServer() {
   password = undefined; let startup = ''
-  server = spawn(cli, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  // Match a shared server: its working directory is not the TUI's workspace.
+  server = spawn(cli, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], { cwd: apiMode ? workspace : root, env, stdio: ['ignore', 'pipe', 'pipe'] })
   const log = x => { startup += x; const match = startup.match(/server password ([^\s]+)\r?\n/); if (match) password = match[1]; serverLog = startup.replace(/server password [^\s]+/g, 'server password [redacted]') }
   server.stdout.on('data', log); server.stderr.on('data', log)
   await until(() => password, 'password'); await until(async () => { try { return await api('/api/info') } catch { return false } }, 'server')
@@ -265,7 +266,8 @@ async function checkNativeMapProxy(finalProject) {
 }
 try {
   await startServer()
-  const id = (await api('/api/session', 'POST', { title: 'Host Phase 2' })).data.id
+  const createSession = async title => (await api('/api/session', 'POST', { title, location: { directory: workspace } })).data.id
+  const id = await createSession('Host Phase 2')
   const messages = async () => {
     let path = `/api/session/${id}/message?order=asc&limit=100`, all = []; const cursors = new Set()
     while (path) { const page = await api(path); all.push(...page.data); const cursor = page.data.length ? page.cursor?.next : null; if (!cursor) break; assert.ok(!cursors.has(cursor)); cursors.add(cursor); path = `/api/session/${id}/message?cursor=${encodeURIComponent(cursor)}` }
@@ -418,12 +420,12 @@ try {
     assert.match(screenText(), /Model proposal \[geprüft\]/)
     await dismiss('Baum · schreibgeschützt')
   }
-  const invalidId = (await api('/api/session', 'POST', { title: 'Invalid anchor' })).data.id
+  const invalidId = await createSession('Invalid anchor')
   core('invalid-anchor', invalidId, fixture.rootId)
   await api(`/api/session/${invalidId}/prompt`, 'POST', { text: 'Must not reach provider' })
   await api(`/api/experimental/session/${invalidId}/wait`, 'POST')
   assert.equal(requests.length, 6, 'invalid anchor reached the provider')
-  const secondId = (await api('/api/session', 'POST', { title: 'Host subtree' })).data.id
+  const secondId = await createSession('Host subtree')
   core('bind', secondId, fixture.nodeId)
   await api(`/api/session/${secondId}/prompt`, 'POST', { text: 'Investigate subtree' })
   const secondMessages = async () => (await api(`/api/session/${secondId}/message?order=asc&limit=100`)).data
