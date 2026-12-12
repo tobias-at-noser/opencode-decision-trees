@@ -232,6 +232,11 @@ try {
     await send('')
     await until(() => !screenText().includes(text), `TUI: close ${text}`)
   }
+  const escape = async text => {
+    await waitText(text)
+    tui.stdin.write('\x1b')
+    await until(() => !screenText().includes(text), `TUI: cancel ${text}`)
+  }
   const openMenu = async () => {
     tui.stdin.write('/sessionbaum')
     await waitText('Sessionbaum') // Wait for the plugin command in autocomplete.
@@ -289,14 +294,63 @@ try {
     assert.match(screenText(), /Model proposal \[vorgeschlagen\]/)
     assert.equal(requests.length, 6, 'projection made a model request')
     await dismiss('Baum · schreibgeschützt')
-    await menu('Vorschlag prüfen', 'Vorschlag-ID')
-    await enter(proposal.id, 'ausdrücklich annehmen?')
+    const reviewFixture = core('review-fixture', fixture.rootId)
+    const selectionTitle = 'Vorschlag auswählen'
+    const confirmationTitle = 'Vorschau · ausdrücklich annehmen?'
+    const pathA = 'Host root / Pfad\\u0009A / Gleich'
+    const pathB = 'Host root / Pfad B / Gleich'
+    const openReview = () => menu('Vorschlag prüfen', selectionTitle)
+    const selectPath = async path => {
+      await send(path)
+      await waitText(path)
+      await enter('', confirmationTitle)
+    }
+    let snapshot = core('snapshot')
+    await openReview()
+    await waitText(pathA); await waitText(pathB)
+    const selection = screenText()
+    assert.ok(!selection.includes('Nur angenommen'), 'accepted proposal was selectable')
+    assert.ok(!selection.includes('Nur abgelehnt'), 'rejected proposal was selectable')
+    for (const path of [pathA, pathB]) {
+      const option = selection.slice(selection.indexOf(path), selection.indexOf(path) + 180)
+      assert.match(option, /open|offen/i, `status missing for ${path}`)
+      assert.match(option, /änder|create|erstell|anleg|neu|hinzufüg|operation/i, `change summary missing for ${path}`)
+    }
+    await escape(selectionTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling selection wrote workspace data or a preview')
+    assert.equal(requests.length, 6, 'selection made a model request')
+
+    // Select the second duplicate by its full path, not by its shared leaf title.
+    await openReview()
+    await selectPath(pathB)
+    let previewSnapshot = core('snapshot')
+    const newPreviews = (before, after) => after.records.filter(row => row.kind === 'preview' && !before.records.some(old => old.kind === 'preview' && old.id === row.id)).map(row => JSON.parse(row.data))
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [reviewFixture.second], 'wrong duplicate proposal previewed')
+    snapshot = previewSnapshot
+    await escape(confirmationTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling preview changed workspace data')
+    assert.equal(core('project').proposals.find(p => p.id === reviewFixture.second)?.status, 'open')
+
+    await openReview()
+    await selectPath('Host root')
+    previewSnapshot = core('snapshot')
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [proposal.id], 'wrong root proposal previewed')
     core('edit-root', fixture.rootId)
     await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'conflict', 'first acceptance conflicts')
     assert.ok(!core('project').nodes.some(n => n.title === 'Model proposal'), 'partial acceptance')
     await waitText('Konflikt · keine Änderung angenommen')
-    await enter('', 'ausdrücklich annehmen?')
+    await enter('', confirmationTitle)
+    assert.equal(core('project').proposals.find(p => p.id === proposal.id)?.status, 'conflict', 'conflict was accepted without reconfirmation')
+    snapshot = core('snapshot')
+    await escape(confirmationTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling conflict reconfirmation changed workspace data')
+    await openReview()
+    const conflictOption = screenText().slice(screenText().indexOf('Host root'), screenText().indexOf('Host root') + 180)
+    assert.match(conflictOption, /conflict|konflikt/i, 'conflicted proposal is missing its status')
+    await selectPath('Host root')
+    previewSnapshot = core('snapshot')
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [proposal.id], 'wrong conflict proposal previewed')
     await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'accepted', 'explicit acceptance')
     assert.equal(requests.length, 6, 'acceptance made a model request')
@@ -334,7 +388,7 @@ try {
     assert.deepEqual(await messages(), restartedMessages, 'TUI operations rewrote the session transcript')
     await send('')
   }
-  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and read-only tree map RPC/SSE${apiMode ? '' : '; TUI root, preset binding, projection, conflict/reconfirmation and Markdown dialog without model calls'}`)
+  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and read-only tree map RPC/SSE${apiMode ? '' : '; TUI root, preset binding, projection, proposal selection/cancellation, conflict/reconfirmation and Markdown dialog without model calls'}`)
 } finally {
   if (keep) { await writeFile(join(root, 'requests.json'), JSON.stringify(requests, null, 2)); await writeFile(join(root, 'server.log'), serverLog); await writeFile(join(root, 'tui.log'), tuiLog); console.error(`Artifacts: ${root}`) }
   await stopTui()
