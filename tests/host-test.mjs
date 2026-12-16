@@ -123,7 +123,7 @@ async function stopTui() {
   if (tui.exitCode === null) tui.kill('SIGKILL')
 }
 async function checkNativeMap(finalProject) {
-  const type = 'rpc.session-tree-native-map.confirmed'
+  const type = 'rpc.sessionbaum-native-review.confirmed'
   const controller = new AbortController()
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
   const auth = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`
@@ -147,7 +147,7 @@ async function checkNativeMap(finalProject) {
       }
     }
   }
-  const rpc = (method, input) => api(`/api/rpc/session-tree-native-map/${method}?${new URLSearchParams({ 'location[directory]': workspace })}`, 'POST', { input })
+  const rpc = (method, input) => api(`/api/rpc/sessionbaum-native-review/${method}?${new URLSearchParams({ 'location[directory]': workspace })}`, 'POST', { input })
   try {
     await eventOfType('server.connected')
     const nonce = randomBytes(32).toString('hex')
@@ -158,23 +158,59 @@ async function checkNativeMap(finalProject) {
     assert.deepEqual(event.data, { nonce })
     const expected = [...finalProject.nodes.map(n => ({ ...n, provisional: false })), ...finalProject.provisionalNodes]
       .map(({ id, parentId, title, status, provisional }) => ({ id, parentId, title, status, provisional }))
-    const map = { revision: finalProject.revision, nodes: expected, proposals: finalProject.proposals
+    const parentOf = id => expected.find(node => node.id === id)?.parentId
+    const map = { revision: finalProject.revision, treeId: fixture.rootId, nodes: expected, proposals: finalProject.proposals
       .filter(({ status }) => status === 'open' || status === 'conflict')
-      .map(({ id, anchorId, status, provisional }) => ({ id, anchorId, status, provisional })), binding: null }
+      .map(({ id, anchorId, status, provisional, anchorUnavailable, operations }) => ({ id, anchorId, status, provisional, anchorUnavailable, affectedIds: [...new Set(operations.flatMap(op => [op.id, op.parentId, ...(['move', 'prune'].includes(op.kind) ? [parentOf(op.id)] : [])]).filter(Boolean))] })), binding: null }
     await assert.rejects(rpc('map', {}), /400/)
     assert.deepEqual((await rpc('map', { sessionId: null })).output, map)
     assert.deepEqual((await rpc('map', { sessionId: 'setup' })).output, { ...map, binding: { nodeId: fixture.rootId } })
     assert.deepEqual(core('project'), finalProject, 'map changed the workspace')
+    const subtree = finalProject.proposals.find(p => p.operations.some(o => o.title === 'Subtree proposal'))
+    assert.ok(subtree)
+    await assert.rejects(rpc('preview', { treeId: fixture.rootId }), /400/)
+    // 2.5.1 strips unknown object properties before invoking the handler.
+    assert.equal((await rpc('preview', { treeId: fixture.rootId, proposalId: subtree.id, extra: true })).output.status, 'ready')
+    const foreign = core('preview', subtree.id)
+    await assert.rejects(rpc('accept', { treeId: fixture.rootId, previewId: foreign.id }))
+    const { output: ready } = await rpc('preview', { treeId: fixture.rootId, proposalId: subtree.id })
+    assert.equal(ready.status, 'ready'); assert.equal(ready.reason, null)
+    assert.equal(ready.preview.proposalId, subtree.id)
+    assert.equal(ready.preview.changes[0].after.title, 'Subtree proposal')
+    assert.equal(ready.preview.changes[0].after.parentTitle, 'Sample')
+    await assert.rejects(rpc('accept', { treeId: 'wrong', previewId: ready.preview.id }))
+    assert.deepEqual(core('project'), finalProject, 'preview or rejected acceptance changed project')
+    const accepted = (await rpc('accept', { treeId: fixture.rootId, previewId: ready.preview.id })).output
+    assert.equal(accepted.status, 'accepted')
+    assert.deepEqual((await rpc('accept', { treeId: fixture.rootId, previewId: ready.preview.id })).output, accepted)
+    const after = core('project')
+    assert.equal(after.nodes.find(n => n.id === subtree.operations[0].id)?.title, 'Subtree proposal')
+    assert.deepEqual(after.nodes.filter(n => n.id !== subtree.operations[0].id), finalProject.nodes)
+    const conflictProposal = core('native-conflict', fixture.nodeId)
+    const conflictPreview = (await rpc('preview', { treeId: fixture.rootId, proposalId: conflictProposal.id })).output
+    assert.equal(conflictPreview.status, 'ready')
+    core('native-edit', fixture.nodeId)
+    const conflict = (await rpc('accept', { treeId: fixture.rootId, previewId: conflictPreview.preview.id })).output
+    assert.equal(conflict.status, 'conflict')
+    assert.ok(conflict.conflicts.length)
+    assert.equal(conflict.revision, null); assert.equal(conflict.blocked, null)
+    assert.equal(conflict.nextPreview.changes[0].before.title, 'Concurrent child')
+    assert.equal(conflict.nextPreview.changes[0].after.title, 'Reviewed child')
+    assert.equal(core('project').nodes.find(n => n.id === fixture.nodeId)?.title, 'Concurrent child')
+    assert.deepEqual((await rpc('accept', { treeId: fixture.rootId, previewId: conflictPreview.preview.id })).output, conflict)
+    const confirmed = (await rpc('accept', { treeId: fixture.rootId, previewId: conflict.nextPreview.id })).output
+    assert.equal(confirmed.status, 'accepted')
+    assert.equal(core('project').nodes.find(n => n.id === fixture.nodeId)?.title, 'Reviewed child')
   } finally { controller.abort(); reader.releaseLock() }
 }
 // Optional local integration with the installed OpenChamber backend and extension.
 async function checkNativeMapProxy(finalProject) {
   const proxyModule = process.env.SESSION_TREE_GUEST_PROXY_MODULE
-  const mapBridgeModule = process.env.SESSION_TREE_GUEST_MAP_BRIDGE_MODULE
+  const mapBridgeModule = process.env.SESSION_TREE_GUEST_REVIEW_BRIDGE_MODULE
   if (!proxyModule && !mapBridgeModule) return
   assert.ok(proxyModule && mapBridgeModule, 'Pass the installed proxy and the tree map bridge')
   const { createGuestOpenCodeProvider } = await import(pathToFileURL(proxyModule))
-  const { readVerifiedProjection: read } = await import(pathToFileURL(mapBridgeModule))
+  const { readVerifiedProjection: read, previewVerifiedProposal: preview, acceptVerifiedProposal: accept } = await import(pathToFileURL(mapBridgeModule))
   let target = base
   const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }
   const token = randomBytes(32).toString('hex')
@@ -196,9 +232,31 @@ async function checkNativeMapProxy(finalProject) {
     assert.ok(data.nodes.some(n => n.id === fixture.rootId))
     assert.deepEqual(data.binding, { nodeId: fixture.rootId })
     assert.equal((await read({ ...request, sessionId: 'unbound' })).binding, null)
+    const proposal = core('native-proxy', fixture.nodeId)
+    const beforeReview = core('project')
+    const previewInput = { ...request, treeId: fixture.rootId, proposalId: proposal.id }
+    const ready = await preview(previewInput)
+    assert.equal(ready.status, 'ready')
+    assert.equal(ready.preview.changes[0].after.title, 'Proxy review fixture')
+    assert.equal(ready.preview.changes[0].after.parentTitle, 'Sample')
+    const acceptInput = { ...request, treeId: fixture.rootId, previewId: ready.preview.id }
+    const directUrl = new URL('/api/rpc/sessionbaum-native-review/accept', proxy)
+    directUrl.searchParams.set('location[directory]', workspace)
+    const direct = await fetch(directUrl, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ input: { treeId: fixture.rootId, previewId: ready.preview.id } }),
+    })
+    assert.ok(!direct.ok, `guest proxy exposed plugin RPC: ${direct.status}`)
     target = `http://127.0.0.1:${other.address().port}`
     await assert.rejects(read({ ...request, timeout: 700 }))
-    console.log('PASS installed OpenChamber guest proxy + real OpenCode tree map: verified read and wrong-server rejection')
+    await assert.rejects(preview({ ...previewInput, timeout: 700 }))
+    await assert.rejects(accept({ ...acceptInput, timeout: 700 }))
+    assert.deepEqual(core('project'), beforeReview, 'wrong-service or direct proxy request changed the workspace')
+    target = base
+    const accepted = await accept(acceptInput)
+    assert.equal(accepted.status, 'accepted')
+    assert.equal(accepted.proposalId, proposal.id)
+    assert.equal(core('project').nodes.find(n => n.id === proposal.operations[0].id)?.title, 'Proxy review fixture')
+    console.log('PASS OpenChamber guest proxy + real OpenCode: verified map, preview, accept; direct RPC and wrong-server rejection')
   } finally {
     await provider.stop()
     other.closeAllConnections()
@@ -213,12 +271,13 @@ try {
     while (path) { const page = await api(path); all.push(...page.data); const cursor = page.data.length ? page.cursor?.next : null; if (!cursor) break; assert.ok(!cursors.has(cursor)); cursors.add(cursor); path = `/api/session/${id}/message?cursor=${encodeURIComponent(cursor)}` }
     return all
   }
+  const type = async text => {
+    tui.stdin.write(text)
+    await delay(100) // Keep Enter out of the terminal's paste detection window.
+  }
   const send = async text => {
     if (apiMode) return api(`/api/session/${id}/prompt`, 'POST', { text })
-    if (text) {
-      tui.stdin.write(text)
-      await delay(100) // Keep Enter out of the terminal's paste detection window.
-    }
+    if (text) await type(text)
     tui.stdin.write('\r')
   }
   // A PTY emits screen diffs. Match visible text rather than raw bytes or old dialogs.
@@ -231,6 +290,11 @@ try {
     await waitText(text)
     await send('')
     await until(() => !screenText().includes(text), `TUI: close ${text}`)
+  }
+  const escape = async text => {
+    await waitText(text)
+    tui.stdin.write('\x1b')
+    await until(() => !screenText().includes(text), `TUI: cancel ${text}`)
   }
   const openMenu = async () => {
     tui.stdin.write('/sessionbaum')
@@ -289,14 +353,61 @@ try {
     assert.match(screenText(), /Model proposal \[vorgeschlagen\]/)
     assert.equal(requests.length, 6, 'projection made a model request')
     await dismiss('Baum · schreibgeschützt')
-    await menu('Vorschlag prüfen', 'Vorschlag-ID')
-    await enter(proposal.id, 'ausdrücklich annehmen?')
+    const reviewFixture = core('review-fixture', fixture.rootId)
+    const selectionTitle = 'Vorschlag auswählen'
+    const confirmationTitle = 'Vorschau · ausdrücklich annehmen?'
+    const pathA = 'Host root / Pfad\\u0009A / Gleich'
+    const pathB = 'Host root / Pfad B / Gleich'
+    const openReview = () => menu('Vorschlag prüfen', selectionTitle)
+    const selectPath = async path => {
+      await enter(path, confirmationTitle)
+    }
+    let snapshot = core('snapshot')
+    await openReview()
+    await waitText(pathA); await waitText(pathB)
+    const selection = screenText()
+    assert.ok(!selection.includes('Nur angenommen'), 'accepted proposal was selectable')
+    assert.ok(!selection.includes('Nur abgelehnt'), 'rejected proposal was selectable')
+    for (const path of [pathA, pathB]) {
+      const option = selection.slice(selection.indexOf(path), selection.indexOf(path) + 180)
+      assert.match(option, /open|offen/i, `status missing for ${path}`)
+      assert.match(option, /änder|create|erstell|anleg|neu|hinzufüg|operation/i, `change summary missing for ${path}`)
+    }
+    await escape(selectionTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling selection wrote workspace data or a preview')
+    assert.equal(requests.length, 6, 'selection made a model request')
+
+    // Select the second duplicate by its full path, not by its shared leaf title.
+    await openReview()
+    await selectPath(pathB)
+    let previewSnapshot = core('snapshot')
+    const newPreviews = (before, after) => after.records.filter(row => row.kind === 'preview' && !before.records.some(old => old.kind === 'preview' && old.id === row.id)).map(row => JSON.parse(row.data))
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [reviewFixture.second], 'wrong duplicate proposal previewed')
+    snapshot = previewSnapshot
+    await escape(confirmationTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling preview changed workspace data')
+    assert.equal(core('project').proposals.find(p => p.id === reviewFixture.second)?.status, 'open')
+
+    await openReview()
+    await selectPath('Host root')
+    previewSnapshot = core('snapshot')
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [proposal.id], 'wrong root proposal previewed')
     core('edit-root', fixture.rootId)
     await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'conflict', 'first acceptance conflicts')
     assert.ok(!core('project').nodes.some(n => n.title === 'Model proposal'), 'partial acceptance')
     await waitText('Konflikt · keine Änderung angenommen')
-    await enter('', 'ausdrücklich annehmen?')
+    await enter('', confirmationTitle)
+    assert.equal(core('project').proposals.find(p => p.id === proposal.id)?.status, 'conflict', 'conflict was accepted without reconfirmation')
+    snapshot = core('snapshot')
+    await escape(confirmationTitle)
+    assert.deepEqual(core('snapshot'), snapshot, 'canceling conflict reconfirmation changed workspace data')
+    await openReview()
+    const conflictOption = screenText().slice(screenText().indexOf('Host root'), screenText().indexOf('Host root') + 180)
+    assert.match(conflictOption, /conflict|konflikt/i, 'conflicted proposal is missing its status')
+    await selectPath('Host root')
+    previewSnapshot = core('snapshot')
+    assert.deepEqual(newPreviews(snapshot, previewSnapshot).map(p => p.proposalId), [proposal.id], 'wrong conflict proposal previewed')
     await send('')
     await until(() => core('project').proposals.find(p => p.id === proposal.id)?.status === 'accepted', 'explicit acceptance')
     assert.equal(requests.length, 6, 'acceptance made a model request')
@@ -323,8 +434,8 @@ try {
   assert.ok(!finalProject.proposals.some(p => p.operations.some(o => o.title === 'Outside proposal')))
   const subtree = finalProject.proposals.find(p => p.operations.some(o => o.title === 'Subtree proposal'))
   assert.ok(subtree); assert.equal(subtree.sessionId, secondId); assert.equal(subtree.anchorId, fixture.nodeId); assert.equal(subtree.status, 'open')
-  await checkNativeMap(finalProject)
   await checkNativeMapProxy(finalProject)
+  await checkNativeMap(core('project'))
   if (!apiMode) {
     await menu('Markdown einmalig ausgeben', 'Knoten-IDs')
     await enter(fixture.rootId, 'Ausgabevorschau')
@@ -334,7 +445,7 @@ try {
     assert.deepEqual(await messages(), restartedMessages, 'TUI operations rewrote the session transcript')
     await send('')
   }
-  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and read-only tree map RPC/SSE${apiMode ? '' : '; TUI root, preset binding, projection, conflict/reconfirmation and Markdown dialog without model calls'}`)
+  console.log(`PASS OpenCode v2.5.1 ${apiMode ? 'API' : 'TUI PTY'}: pinned and fresh SQLite runs, unchanged history, sourced proposal, allowlist, stale ticket, invalid anchor; restart, second-session subtree and native review RPC/SSE${apiMode ? '' : '; TUI root, preset binding, projection, proposal selection/cancellation, conflict/reconfirmation and Markdown dialog without model calls'}`)
 } finally {
   if (keep) { await writeFile(join(root, 'requests.json'), JSON.stringify(requests, null, 2)); await writeFile(join(root, 'server.log'), serverLog); await writeFile(join(root, 'tui.log'), tuiLog); console.error(`Artifacts: ${root}`) }
   await stopTui()

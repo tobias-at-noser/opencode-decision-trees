@@ -1,4 +1,5 @@
 import { Plugin } from '@opencode/plugin/tui'
+import { pathTo } from '../core/changes.ts'
 import { TreeRpc } from './rpc.ts'
 import type { TreeCall, TreeInput, TreeInvoke, TreeResult } from './rpc.ts'
 
@@ -10,6 +11,32 @@ const productName = 'Sessionbaum'
 // Render untrusted tree data as plain text, including escaping terminal controls.
 const safe = (value: unknown) => String(value ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 const line = (value: unknown) => safe(value).replace(/\n/g, '\\u000a')
+const operationLabels = { create: 'Hinzufügen', edit: 'Bearbeiten', move: 'Verschieben', prune: 'Entfernen' }
+
+function reviewChoices(project: Project) {
+  const nodes = new Map([...project.nodes, ...project.provisionalNodes].map(node => [node.id, node]))
+  const choices = project.proposals.filter(p => p.status === 'open' || p.status === 'conflict').map(p => {
+    const anchor = nodes.get(p.anchorId)
+    const title = anchor ? pathTo(nodes, anchor.id).map(node => line(node.title)).join(' / ') : 'Anker fehlt'
+    const blocked = !anchor ? 'Der Ankerknoten ist nicht mehr verfügbar.'
+      : anchor.provisional ? 'Der Ankerknoten ist vorläufig. Prüfe zuerst den Vorschlag, der ihn anlegt.' : null
+    const operations = [...new Set(p.operations.map(op => operationLabels[op.kind]))].join(', ')
+    const status = p.status === 'conflict' ? 'Konflikt' : 'Offen'
+    const availability = !anchor ? ' · Anker fehlt' : anchor.provisional ? ' · Vorläufiger Anker' : ''
+    return { value: p.id, title, description: `${status}${availability} · ${operations}`, blocked }
+  })
+  const totals = new Map<string, number>()
+  const indices = new Map<string, number>()
+  for (const { title } of choices) totals.set(title, (totals.get(title) ?? 0) + 1)
+  return choices.map(choice => {
+    const { title } = choice
+    if (totals.get(title) === 1) return choice
+    const index = (indices.get(title) ?? 0) + 1
+    indices.set(title, index)
+    return { ...choice, title: `${index}. ${title}` }
+  })
+}
+
 function projection(project: Project) {
   const lines = [`Revision ${line(project.revision)}`]
   const nodes = [...(project.nodes ?? []), ...(project.provisionalNodes ?? [])]
@@ -72,7 +99,12 @@ export default Plugin.define({
           return await show('Preset gewählt', await invoke('preset', { sessionId, presetId }))
         }
         if (action === 'review') {
-          const proposalId = await prompt('Vorschlag-ID'); if (proposalId === undefined) return
+          const choices = reviewChoices(await invoke('project', {}))
+          if (!choices.length) return await dialog.alert({ title: 'Keine Vorschläge zur Prüfung', message: 'In diesem Workspace gibt es keine offenen oder konflikthaften Vorschläge.' })
+          const proposalId = await dialog.select({ title: 'Vorschlag auswählen', options: choices.map(({ value, title, description }) => ({ value, title, description })) })
+          if (proposalId === undefined) return
+          const blocked = choices.find(choice => choice.value === proposalId)?.blocked
+          if (blocked) return await dialog.alert({ title: 'Vorschlag nicht prüfbar', message: blocked })
           let preview: Preview | null = await invoke('preview', { proposalId })
           while (preview) {
             if (!await dialog.confirm({ title: 'Vorschau · ausdrücklich annehmen?', message: safe(JSON.stringify(preview, null, 2)), label: { confirm: 'Annehmen', cancel: 'Abbrechen' } })) return
